@@ -333,6 +333,22 @@ class VoicePrintApp(QMainWindow):
         # Waveform
         self.plot_widget = pg.PlotWidget(title="<span style='color: #e0e0e0; font-size: 15pt; font-weight: bold;'>Real-time Audio Waveform</span>")
         self.plot_widget.setYRange(-1, 1)
+        
+        self.speaker_opacity = QGraphicsOpacityEffect()
+        self.speaker_opacity.setOpacity(1.0)
+        self.speaker_label.setGraphicsEffect(self.speaker_opacity)
+        
+        self.confidence_label = QLabel("")
+        self.confidence_label.setFont(QFont("Arial", 15))
+        self.confidence_label.setStyleSheet("color: #b5b5d0; background: transparent;")
+        
+        speaker_card_layout.addWidget(self.speaker_label)
+        speaker_card_layout.addWidget(self.confidence_label)
+        left_layout.addWidget(speaker_card)
+        
+        # Waveform
+        self.plot_widget = pg.PlotWidget(title="<span style='color: #e0e0e0; font-size: 15pt; font-weight: bold;'>Real-time Audio Waveform</span>")
+        self.plot_widget.setYRange(-1, 1)
         self.plot_widget.setBackground('#1e1e2f')
         self.plot_widget.showGrid(x=True, y=True, alpha=0.12)
         
@@ -364,9 +380,9 @@ class VoicePrintApp(QMainWindow):
         # Buttons
         profile_buttons = QHBoxLayout()
         
-        refresh_btn = QPushButton("🔄 Refresh")
-        refresh_btn.clicked.connect(self.refresh_profiles)
-        profile_buttons.addWidget(refresh_btn)
+        #refresh_btn = QPushButton("🔄 Refresh")
+        #refresh_btn.clicked.connect(self.refresh_profiles)
+        #profile_buttons.addWidget(refresh_btn)
         
         rename_btn = QPushButton("✏️ Rename")
         rename_btn.clicked.connect(self.rename_profile_dialog)
@@ -457,7 +473,7 @@ class VoicePrintApp(QMainWindow):
         fade_out.setEndValue(0.3)
         fade_out.setEasingCurve(QEasingCurve.Type.InOutQuad)
         
-        def update_text():
+        def update_text(text, color, confidence):
             self.speaker_label.setText(text)
             self.speaker_label.setStyleSheet(f"color: {color}; font-size: 26px; font-weight: bold; background: transparent;")
             self.confidence_label.setText(confidence)
@@ -469,7 +485,7 @@ class VoicePrintApp(QMainWindow):
             fade_in.setEasingCurve(QEasingCurve.Type.InOutQuad)
             fade_in.start()
         
-        fade_out.finished.connect(update_text)
+        fade_out.finished.connect(update_text(text, color, confidence))
         fade_out.start()
 
     def start_calibration(self):
@@ -627,10 +643,13 @@ class VoicePrintApp(QMainWindow):
 
     def on_identification_completed(self, result):
         """Callback for async identification completion"""
+        text = ""
+        confidence = ""
+        color = ""
         if result['status'] == 'known':
             text = f"✅ {result['name']}"
             confidence = f"Confidence: {result['score']:.2f}"
-            color = "#4CAF50"
+            color = "#4CFF50"
             self.add_event(f"✅ Identified: {result['name']} (conf: {result['score']:.2f})")
         elif result['status'] == 'new':
             text = f"🆕 {result['name']}"
@@ -648,7 +667,7 @@ class VoicePrintApp(QMainWindow):
             confidence = f"Best match: {result.get('best_guess', '?')} ({result['score']:.2f})"
             color = "#FF9800"
             self.add_event(f"❓ Uncertain identification (score: {result['score']:.2f})")
-        
+        self.refresh_profiles()
         self.animate_speaker_update(text, confidence, color)
         self.status_label.setText("Status: Ready")
 

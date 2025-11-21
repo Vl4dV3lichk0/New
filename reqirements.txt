@@ -1,2 +1,0 @@
-pip install PyQt6 sounddevice noisereduce numpy torch torchaudio
-pip install speechbrain

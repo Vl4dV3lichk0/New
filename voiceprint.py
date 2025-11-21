@@ -11,9 +11,9 @@ from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QHBoxLayout
                               QWidget, QLabel, QPushButton, QListWidget, QListWidgetItem,
                               QTabWidget, QLineEdit, QScrollArea, QGridLayout, QFrame,
                               QSplitter, QTextEdit, QDialog, QDialogButtonBox, QMessageBox,
-                              QInputDialog)
-from PyQt6.QtCore import QTimer, Qt, pyqtSignal, QObject, QThread
-from PyQt6.QtGui import QFont
+                              QInputDialog, QGraphicsOpacityEffect)
+from PyQt6.QtCore import QTimer, Qt, pyqtSignal, QObject, QThread, QPropertyAnimation, QEasingCurve, QPoint
+from PyQt6.QtGui import QFont, QColor
 import pyqtgraph as pg
 
 # Try to import SpeakerIdentifier
@@ -153,30 +153,146 @@ class VoicePrintApp(QMainWindow):
         # Setup UI
         self.setup_ui()
         
+        # Apply dark theme styling
+        self.apply_dark_theme()
+        
         # Start Audio
         self.audio_capture.start()
         self.timer.start()
+        
+        # Load profiles
+        if self.speaker_id:
+            self.refresh_profiles()
+
+    def apply_dark_theme(self):
+        """Apply beautiful dark theme with high contrast and no borders"""
+        self.setStyleSheet("""
+            QMainWindow {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                    stop:0 #1a1a2e, stop:1 #16213e);
+            }
+            QWidget {
+                color: #e0e0e0;
+                background: transparent;
+            }
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #4CAF50, stop:1 #45a049);
+                color: white;
+                border: none;
+                padding: 10px 20px;
+                border-radius: 10px;
+                font-size: 13px;
+                font-weight: bold;
+                min-height: 18px;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #5fbf63, stop:1 #4CAF50);
+            }
+            QPushButton:pressed {
+                background: #3d8b40;
+            }
+            QPushButton:disabled {
+                background-color: #3a3a4a;
+                color: #7a7a8a;
+            }
+            QListWidget {
+                border: none;
+                border-radius: 14px;
+                background-color: rgba(30, 30, 47, 0.8);
+                padding: 10px;
+                outline: none;
+            }
+            QListWidget::item {
+                padding: 14px;
+                border-radius: 10px;
+                margin: 4px;
+                color: #e0e0e0;
+                background-color: transparent;
+            }
+            QListWidget::item:selected {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #2196F3, stop:1 #1976d2);
+                color: white;
+            }
+            QListWidget::item:hover {
+                background-color: rgba(42, 42, 62, 0.8);
+            }
+            QTextEdit {
+                border: none;
+                border-radius: 14px;
+                background-color: rgba(30, 30, 47, 0.8);
+                padding: 14px;
+                color: #e0e0e0;
+                selection-background-color: #2196F3;
+            }
+            QTab Widget::pane {
+                border: none;
+                border-radius: 14px;
+                background-color: rgba(30, 30, 47, 0.6);
+                padding: 8px;
+            }
+            QTabBar::tab {
+                background-color: rgba(42, 42, 62, 0.6);
+                color: #a0a0b0;
+                padding: 12px 26px;
+                margin-right: 5px;
+                border-top-left-radius: 12px;
+                border-top-right-radius: 12px;
+                border: none;
+            }
+            QTabBar::tab:selected {
+                background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
+                    stop:0 #2196F3, stop:1 #1976d2);
+                color: white;
+                font-weight: bold;
+            }
+            QTabBar::tab:hover:!selected {
+                background-color: rgba(58, 58, 78, 0.8);
+                color: #e0e0e0;
+            }
+            QLabel {
+                color: #e0e0e0;
+                background: transparent;
+            }
+            QSplitter::handle {
+                background-color: transparent;
+            }
+        """)
 
     def setup_ui(self):
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
         main_layout = QHBoxLayout(central_widget)
         
-        # Left Panel: Real-time visualization
+        # Left Panel
         left_panel = QWidget()
         left_layout = QVBoxLayout(left_panel)
         
         # Header
         header_layout = QHBoxLayout()
         self.status_label = QLabel("Status: Ready")
-        self.status_label.setFont(QFont("Arial", 10))
+        self.status_label.setFont(QFont("Arial", 11))
+        self.status_label.setStyleSheet("color: #a0d0b0; font-weight: 500;")
         
-        self.vad_indicator = QLabel("VAD: Inactive")
-        self.vad_indicator.setStyleSheet("background-color: gray; color: white; padding: 5px; border-radius: 5px;")
-        self.vad_indicator.setFixedSize(100, 30)
+        self.vad_indicator = QLabel("● Silence")
+        self.vad_indicator.setFont(QFont("Arial", 11, QFont.Weight.Bold))
+        self.vad_indicator.setStyleSheet("""
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                stop:0 #555568, stop:1 #6a6a7e);
+            color: white;
+            padding: 10px 20px;
+            border-radius: 18px;
+            border: none;
+        """)
         self.vad_indicator.setAlignment(Qt.AlignmentFlag.AlignCenter)
         
-        self.calibrate_btn = QPushButton("Calibrate Noise")
+        self.vad_opacity = QGraphicsOpacityEffect()
+        self.vad_opacity.setOpacity(1.0)
+        self.vad_indicator.setGraphicsEffect(self.vad_opacity)
+        
+        self.calibrate_btn = QPushButton("🎙️ Calibrate Noise")
         self.calibrate_btn.clicked.connect(self.start_calibration)
         
         header_layout.addWidget(self.status_label)
@@ -185,89 +301,111 @@ class VoicePrintApp(QMainWindow):
         header_layout.addWidget(self.vad_indicator)
         left_layout.addLayout(header_layout)
         
-        # Current Speaker Card
+        # Speaker Card
         speaker_card = QFrame()
-        speaker_card.setStyleSheet("background-color: #f0f0f0; border-radius: 10px; padding: 10px;")
+        speaker_card.setStyleSheet("""
+            QFrame {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                    stop:0 rgba(42, 42, 62, 0.9), stop:1 rgba(30, 30, 47, 0.9));
+                border-radius: 18px;
+                padding: 25px;
+                border: none;
+            }
+        """)
         speaker_card_layout = QVBoxLayout(speaker_card)
         
-        self.speaker_label = QLabel("Speaker: Listening...")
-        self.speaker_label.setFont(QFont("Arial", 20, QFont.Weight.Bold))
-        self.speaker_label.setStyleSheet("color: #333;")
+        self.speaker_label = QLabel("🎧 Listening...")
+        self.speaker_label.setFont(QFont("Arial", 26, QFont.Weight.Bold))
+        self.speaker_label.setStyleSheet("color: #ffffff; background: transparent;")
+        
+        self.speaker_opacity = QGraphicsOpacityEffect()
+        self.speaker_opacity.setOpacity(1.0)
+        self.speaker_label.setGraphicsEffect(self.speaker_opacity)
         
         self.confidence_label = QLabel("")
-        self.confidence_label.setFont(QFont("Arial", 12))
+        self.confidence_label.setFont(QFont("Arial", 15))
+        self.confidence_label.setStyleSheet("color: #b5b5d0; background: transparent;")
         
         speaker_card_layout.addWidget(self.speaker_label)
         speaker_card_layout.addWidget(self.confidence_label)
         left_layout.addWidget(speaker_card)
         
-        # Waveform Plot
-        self.plot_widget = pg.PlotWidget(title="Real-time Audio Waveform")
+        # Waveform
+        self.plot_widget = pg.PlotWidget(title="<span style='color: #e0e0e0; font-size: 15pt; font-weight: bold;'>Real-time Audio Waveform</span>")
         self.plot_widget.setYRange(-1, 1)
-        self.plot_widget.setBackground('w')
-        self.plot_curve = self.plot_widget.plot(pen=pg.mkPen(color='#00AAFF', width=2))
-        left_layout.addWidget(self.plot_widget)
+        self.plot_widget.setBackground('#1e1e2f')
+        self.plot_widget.showGrid(x=True, y=True, alpha=0.12)
         
-        # Audio Buffer
+        gradient = pg.mkPen(color='#00e5ff', width=3)
+        self.plot_curve = self.plot_widget.plot(pen=gradient)
+        self.plot_curve.setDownsampling(auto=True, method='mean')
+        
+        left_layout.addWidget(self.plot_widget)
         self.audio_buffer = np.zeros(HISTORY_SIZE)
         
-        # Right Panel: Tabs for Profiles and History
+        # Right Panel
         right_panel = QTabWidget()
         
         # Profiles Tab
         profiles_tab = QWidget()
         profiles_layout = QVBoxLayout(profiles_tab)
+        profiles_layout.setContentsMargins(12, 12, 12, 12)
         
-        profiles_header = QLabel("Speaker Profiles")
-        profiles_header.setFont(QFont("Arial", 14, QFont.Weight.Bold))
+        profiles_header = QLabel("👥 Speaker Profiles")
+        profiles_header.setFont(QFont("Arial", 18, QFont.Weight.Bold))
+        profiles_header.setStyleSheet("color: #ffffff; padding: 10px; background: transparent;")
         profiles_layout.addWidget(profiles_header)
         
         self.profiles_list = QListWidget()
-        self.profiles_list.setStyleSheet("font-size: 12px;")
+        self.profiles_list. setStyleSheet("font-size: 14px; font-weight: 500;")
         self.profiles_list.itemDoubleClicked.connect(self.rename_profile_dialog)
         profiles_layout.addWidget(self.profiles_list)
         
-        # Profile Management Buttons
+        # Buttons
         profile_buttons = QHBoxLayout()
         
-        refresh_btn = QPushButton("Refresh")
+        refresh_btn = QPushButton("🔄 Refresh")
         refresh_btn.clicked.connect(self.refresh_profiles)
         profile_buttons.addWidget(refresh_btn)
         
-        rename_btn = QPushButton("Rename")
+        rename_btn = QPushButton("✏️ Rename")
         rename_btn.clicked.connect(self.rename_profile_dialog)
         profile_buttons.addWidget(rename_btn)
         
-        merge_btn = QPushButton("Merge")
+        merge_btn = QPushButton("🔗 Merge")
+        merge_btn.setStyleSheet("QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2196F3, stop:1 #1976d2); }")
         merge_btn.clicked.connect(self.merge_profiles_dialog)
         profile_buttons.addWidget(merge_btn)
         
-        delete_btn = QPushButton("Delete")
+        delete_btn = QPushButton("🗑️ Delete")
+        delete_btn.setStyleSheet("QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #f44336, stop:1 #d32f2f); }")
         delete_btn.clicked.connect(self.delete_profile_dialog)
         profile_buttons.addWidget(delete_btn)
         
         profiles_layout.addLayout(profile_buttons)
-        
-        right_panel.addTab(profiles_tab, "Profiles")
+        right_panel.addTab(profiles_tab, "📋 Profiles")
         
         # History Tab
         history_tab = QWidget()
         history_layout = QVBoxLayout(history_tab)
+        history_layout.setContentsMargins(12, 12, 12, 12)
         
-        history_header = QLabel("Event History")
-        history_header.setFont(QFont("Arial", 14, QFont.Weight.Bold))
+        history_header = QLabel("📊 Event History")
+        history_header.setFont(QFont("Arial", 18, QFont.Weight.Bold))
+        history_header.setStyleSheet("color: #ffffff; padding: 10px; background: transparent;")
         history_layout.addWidget(history_header)
         
         self.history_list = QTextEdit()
         self.history_list.setReadOnly(True)
-        self.history_list.setStyleSheet("font-family: monospace; font-size: 11px;")
+        self.history_list.setStyleSheet("font-family: 'Consolas', monospace; font-size: 13px; line-height: 1.5;")
         history_layout.addWidget(self.history_list)
         
-        clear_history_btn = QPushButton("Clear History")
+        clear_history_btn = QPushButton("🗑️ Clear History")
+        clear_history_btn.setStyleSheet("QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #9e9e9e, stop:1 #757575); }")
         clear_history_btn.clicked.connect(self.clear_history)
         history_layout.addWidget(clear_history_btn)
         
-        right_panel.addTab(history_tab, "History")
+        right_panel.addTab(history_tab, "📜 History")
         
         # Splitter
         splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -275,16 +413,67 @@ class VoicePrintApp(QMainWindow):
         splitter.addWidget(right_panel)
         splitter.setStretchFactor(0, 2)
         splitter.setStretchFactor(1, 1)
+        splitter.setStyleSheet("QSplitter::handle { background-color: transparent; width: 3px; }")
         
         main_layout.addWidget(splitter)
         
         # Timer
         self.timer = QTimer()
-        self.timer.setInterval(30)
+        self.timer.setInterval(33)
         self.timer.timeout.connect(self.update_loop)
 
+    def animate_vad_indicator(self, is_speech):
+        """Smooth VAD indicator transition"""
+        if is_speech:
+            new_style = """
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #4CAF50, stop:1 #45a049);
+                color: white;
+                padding: 10px 20px;
+                border-radius: 18px;
+                border: none;
+            """
+            new_text = "● SPEECH"
+        else:
+            new_style = """
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0,
+                    stop:0 #555568, stop:1 #6a6a7e);
+                color: white;
+                padding: 10px 20px;
+                border-radius: 18px;
+                border: none;
+            """
+            new_text = "● Silence"
+        
+        if self.vad_indicator.text() != new_text:
+            self.vad_indicator.setText(new_text)
+            self.vad_indicator.setStyleSheet(new_style)
+
+    def animate_speaker_update(self, text, confidence, color):
+        """Smooth fade animation for speaker updates"""
+        fade_out = QPropertyAnimation(self.speaker_opacity, b"opacity")
+        fade_out.setDuration(150)
+        fade_out.setStartValue(1.0)
+        fade_out.setEndValue(0.3)
+        fade_out.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        
+        def update_text():
+            self.speaker_label.setText(text)
+            self.speaker_label.setStyleSheet(f"color: {color}; font-size: 26px; font-weight: bold; background: transparent;")
+            self.confidence_label.setText(confidence)
+            
+            fade_in = QPropertyAnimation(self.speaker_opacity, b"opacity")
+            fade_in.setDuration(150)
+            fade_in.setStartValue(0.3)
+            fade_in.setEndValue(1.0)
+            fade_in.setEasingCurve(QEasingCurve.Type.InOutQuad)
+            fade_in.start()
+        
+        fade_out.finished.connect(update_text)
+        fade_out.start()
+
     def start_calibration(self):
-        self.status_label.setText("Status: Calibrating Noise... (3s)")
+        self.status_label.setText("Status: Calibrating... (3s)")
         self.is_calibrating = True
         self.calibration_buffer = []
         self.calibrate_btn.setEnabled(False)
@@ -295,7 +484,7 @@ class VoicePrintApp(QMainWindow):
             self.speaker_id.profiles = self.speaker_id.db.get_all_profiles()
             profiles = self.speaker_id.profiles
             for profile in profiles:
-                item_text = f"{profile['name']} - Samples: {profile['sample_count']} (ID: {profile['id'][:8]})"
+                item_text = f"{profile['name']} · {profile['sample_count']} samples · ID: {profile['id'][:8]}"
                 item = QListWidgetItem(item_text)
                 item.setData(Qt.ItemDataRole.UserRole, profile['id'])
                 self.profiles_list.addItem(item)
@@ -307,9 +496,9 @@ class VoicePrintApp(QMainWindow):
             return
         
         profile_id = current_item.data(Qt.ItemDataRole.UserRole)
-        current_name = current_item.text().split(" - ")[0]
+        current_name = current_item.text().split(" · ")[0]
         
-        new_name, ok = QInputDialog.getText(self, "Rename Profile", 
+        new_name, ok = QInputDialog.getText(self,  "Rename Profile", 
                                            f"Enter new name for '{current_name}':",
                                            text=current_name)
         if ok and new_name:
@@ -326,8 +515,8 @@ class VoicePrintApp(QMainWindow):
         
         source_id = selected_items[0].data(Qt.ItemDataRole.UserRole)
         target_id = selected_items[1].data(Qt.ItemDataRole.UserRole)
-        source_name = selected_items[0].text().split(" - ")[0]
-        target_name = selected_items[1].text().split(" - ")[0]
+        source_name = selected_items[0].text().split(" · ")[0]
+        target_name = selected_items[1].text().split(" · ")[0]
         
         reply = QMessageBox.question(self, "Confirm Merge",
                                     f"Merge '{source_name}' into '{target_name}'?\n\n" +
@@ -349,7 +538,7 @@ class VoicePrintApp(QMainWindow):
             return
         
         profile_id = current_item.data(Qt.ItemDataRole.UserRole)
-        profile_name = current_item.text().split(" - ")[0]
+        profile_name = current_item.text().split(" · ")[0]
         
         reply = QMessageBox.question(self, "Confirm Delete",
                                     f"Delete profile '{profile_name}'?\n\nThis cannot be undone.",
@@ -363,7 +552,7 @@ class VoicePrintApp(QMainWindow):
     def add_event(self, event_text):
         timestamp = datetime.datetime.now().strftime("%H:%M:%S")
         self.event_history.append(f"[{timestamp}] {event_text}")
-        self.history_list.append(f"[{timestamp}] {event_text}")
+        self.history_list.append(f"<span style='color: #888;'>[{timestamp}]</span> <span style='color: #e0e0e0;'>{event_text}</span>")
         
     def clear_history(self):
         self.event_history.clear()
@@ -374,7 +563,6 @@ class VoicePrintApp(QMainWindow):
             chunk = self.audio_capture.queue.get()
             chunk = chunk.flatten()
 
-            # Calibration
             if self.is_calibrating:
                 self.calibration_buffer.append(chunk)
                 if len(self.calibration_buffer) * CHUNK_SIZE >= SAMPLE_RATE * 3:
@@ -383,10 +571,9 @@ class VoicePrintApp(QMainWindow):
                     self.is_calibrating = False
                     self.status_label.setText("Status: Ready")
                     self.calibrate_btn.setEnabled(True)
-                    self.add_event("Noise profile captured")
+                    self.add_event("✅ Noise profile captured")
                 continue
 
-            # Noise Reduction
             processed_chunk = chunk
             if self.noise_profile is not None:
                 try:
@@ -395,19 +582,10 @@ class VoicePrintApp(QMainWindow):
                 except:
                     pass
 
-            # VAD
             vad_prob = self.vad.process(processed_chunk)
             is_speech = vad_prob > 0.5
-            
-            # VAD UI
-            if is_speech:
-                self.vad_indicator.setText("VAD: SPEECH")
-                self.vad_indicator.setStyleSheet("background-color: #00FF00; color: black; padding: 5px; border-radius: 5px;")
-            else:
-                self.vad_indicator.setText("VAD: Silence")
-                self.vad_indicator.setStyleSheet("background-color: gray; color: white; padding: 5px; border-radius: 5px;")
+            self.animate_vad_indicator(is_speech)
 
-            # Identification Logic
             if self.speaker_id:
                 if is_speech:
                     self.speech_buffer.append(processed_chunk)
@@ -422,7 +600,6 @@ class VoicePrintApp(QMainWindow):
                             self.speech_buffer = []
                             self.silence_counter = 0
 
-            # Visualization
             self.audio_buffer = np.roll(self.audio_buffer, -len(processed_chunk))
             self.audio_buffer[-len(processed_chunk):] = processed_chunk
 
@@ -438,44 +615,41 @@ class VoicePrintApp(QMainWindow):
         if duration < MIN_SPEECH_DURATION:
             return
 
-        # Check if already processing
         if self.identification_worker and self.identification_worker.isRunning():
             print("Previous identification still running, skipped")
             return
 
-        self.status_label.setText("Status: Identifying...")
+        self.status_label.setText("Status: 🔍 Identifying...")
         
-        # Start async identification
         self.identification_worker = IdentificationWorker(self.speaker_id, full_audio)
         self.identification_worker.finished.connect(self.on_identification_completed)
         self.identification_worker.start()
 
     def on_identification_completed(self, result):
-        """Called when async identification completes"""
+        """Callback for async identification completion"""
         if result['status'] == 'known':
-            text = f"Speaker: {result['name']}"
+            text = f"✅ {result['name']}"
             confidence = f"Confidence: {result['score']:.2f}"
-            self.speaker_label.setStyleSheet("color: #00AA00; font-size: 20px; font-weight: bold;")
-            self.add_event(f"Identified: {result['name']} (conf: {result['score']:.2f})")
+            color = "#4CAF50"
+            self.add_event(f"✅ Identified: {result['name']} (conf: {result['score']:.2f})")
         elif result['status'] == 'new':
-            text = f"Speaker: {result['name']}"
+            text = f"🆕 {result['name']}"
             confidence = "Status: New Profile Created"
-            self.speaker_label.setStyleSheet("color: #0000AA; font-size: 20px; font-weight: bold;")
-            self.add_event(f"New speaker: {result['name']}")
+            color = "#00e5ff"
+            self.add_event(f"🆕 New speaker: {result['name']}")
             self.refresh_profiles()
         elif result['status'] == 'error':
-            text = "Speaker: Error"
+            text = "❌ Error"
             confidence = f"Error: {result.get('msg', 'Unknown')[:50]}"
-            self.speaker_label.setStyleSheet("color: #AA0000; font-size: 20px; font-weight: bold;")
-            self.add_event(f"Error: {result.get('msg', 'Unknown')[:50]}")
+            color = "#f44336"
+            self.add_event(f"❌ Error: {result.get('msg', 'Unknown')[:50]}")
         else:
-            text = f"Speaker: Uncertain"
+            text = f"❓ Uncertain"
             confidence = f"Best match: {result.get('best_guess', '?')} ({result['score']:.2f})"
-            self.speaker_label.setStyleSheet("color: #AA0000; font-size: 20px; font-weight: bold;")
-            self.add_event(f"Uncertain identification (score: {result['score']:.2f})")
+            color = "#FF9800"
+            self.add_event(f"❓ Uncertain identification (score: {result['score']:.2f})")
         
-        self.speaker_label.setText(text)
-        self.confidence_label.setText(confidence)
+        self.animate_speaker_update(text, confidence, color)
         self.status_label.setText("Status: Ready")
 
     def closeEvent(self, event):

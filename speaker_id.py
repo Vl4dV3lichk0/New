@@ -19,11 +19,17 @@ class EmbeddingExtractor:
             raise ImportError("SpeechBrain is not installed.")
         
         print("Loading ECAPA-TDNN model...")
-        # Using a local savedir to avoid re-downloading if possible, or default
+        # CRITICAL FIX for Windows [WinError 1314]
+        # Disable symlinks completely - forces copy instead
+        import os
+        os.environ['HF_HUB_DISABLE_SYMLINKS_WARNING'] = '1'
+        os.environ['HF_HUB_DISABLE_SYMLINKS'] = '1'  # Force copy instead of symlink
+        
+        # Use local directory to avoid cache issues
         self.verification = SpeakerRecognition.from_hparams(
             source="speechbrain/spkrec-ecapa-voxceleb",
             savedir="pretrained_models/spkrec-ecapa-voxceleb",
-            run_opts={"device": "cpu"} # Force CPU for prototype compatibility
+            run_opts={"device": "cpu"}  # Force CPU for prototype compatibility
         )
         print("ECAPA-TDNN loaded.")
 

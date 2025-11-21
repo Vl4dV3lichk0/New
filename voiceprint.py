@@ -1,0 +1,379 @@
+import sys
+import queue
+import time
+import threading
+import datetime
+import numpy as np
+import sounddevice as sd
+import torch
+import noisereduce as nr
+from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QHBoxLayout, 
+                              QWidget, QLabel, QPushButton, QListWidget, QListWidgetItem,
+                              QTabWidget, QLineEdit, QScrollArea, QGridLayout, QFrame,
+                              QSplitter, QTextEdit)
+from PyQt6.QtCore import QTimer, Qt, pyqtSignal, QObject
+from PyQt6.QtGui import QFont
+import pyqtgraph as pg
+
+# Try to import SpeakerIdentifier
+try:
+    from speaker_id import SpeakerIdentifier
+    HAS_SPEAKER_ID = True
+except ImportError:
+    print("SpeakerIdentifier not found or dependencies missing.")
+    HAS_SPEAKER_ID = False
+
+# Configuration
+SAMPLE_RATE = 16000
+CHUNK_SIZE = 512
+HISTORY_SIZE = SAMPLE_RATE * 5
+MIN_SPEECH_DURATION = 1.0
+
+class AudioCapture:
+    def __init__(self, sample_rate=SAMPLE_RATE, chunk_size=CHUNK_SIZE):
+        self.sample_rate = sample_rate
+        self.chunk_size = chunk_size
+        self.queue = queue.Queue()
+        self.running = False
+        self.stream = None
+        self.dummy_thread = None
+
+    def start(self):
+        self.running = True
+        try:
+            self.stream = sd.InputStream(
+                samplerate=self.sample_rate,
+                channels=1,
+                blocksize=self.chunk_size,
+                callback=self._callback
+            )
+            self.stream.start()
+            print("Audio capture started successfully.")
+        except Exception as e:
+            print(f"Error starting audio capture: {e}")
+            print("Falling back to dummy audio mode.")
+            self.stream = None
+            self.dummy_thread = threading.Thread(target=self._dummy_generator)
+            self.dummy_thread.daemon = True
+            self.dummy_thread.start()
+
+    def stop(self):
+        self.running = False
+        if self.stream:
+            self.stream.stop()
+            self.stream.close()
+        if self.dummy_thread:
+            self.dummy_thread.join(timeout=1.0)
+
+    def _callback(self, indata, frames, time, status):
+        if status:
+            print(status, file=sys.stderr)
+        if self.running:
+            self.queue.put(indata.copy())
+
+    def _dummy_generator(self):
+        while self.running:
+            time.sleep(self.chunk_size / self.sample_rate)
+            noise = np.random.normal(0, 0.01, (self.chunk_size, 1)).astype(np.float32)
+            self.queue.put(noise)
+
+class VADWrapper:
+    def __init__(self):
+        print("Loading Silero VAD...")
+        self.model, utils = torch.hub.load(repo_or_dir='snakers4/silero-vad',
+                                           model='silero_vad',
+                                           force_reload=False,
+                                           trust_repo=True)
+        (self.get_speech_timestamps,
+         self.save_audio,
+         self.read_audio,
+         self.VADIterator,
+         self.collect_chunks) = utils
+        self.model.eval()
+        print("Silero VAD loaded.")
+
+    def process(self, audio_chunk):
+        tensor = torch.from_numpy(audio_chunk).float()
+        if tensor.ndim == 1:
+            tensor = tensor.unsqueeze(0)
+        speech_prob = self.model(tensor, SAMPLE_RATE).item()
+        return speech_prob
+
+class VoicePrintApp(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("VoicePrint ID - Real-time Speaker Identification")
+        self.resize(1400, 800)
+
+        # Components
+        self.audio_capture = AudioCapture()
+        self.vad = VADWrapper()
+        self.noise_profile = None
+        self.is_calibrating = False
+        self.calibration_buffer = []
+        
+        # Speaker ID
+        self.speaker_id = None
+        if HAS_SPEAKER_ID:
+            print("Initializing Speaker Identifier...")
+            try:
+                self.speaker_id = SpeakerIdentifier()
+                print("Speaker Identifier Ready.")
+            except Exception as e:
+                print(f"Failed to init SpeakerIdentifier: {e}")
+
+        # Speech Accumulation
+        self.speech_buffer = []
+        self.is_speaking = False
+        self.silence_counter = 0
+        
+        # Event History
+        self.event_history = []
+
+        # Setup UI
+        self.setup_ui()
+        
+        # Start Audio
+        self.audio_capture.start()
+        self.timer.start()
+
+    def setup_ui(self):
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
+        main_layout = QHBoxLayout(central_widget)
+        
+        # Left Panel: Real-time visualization
+        left_panel = QWidget()
+        left_layout = QVBoxLayout(left_panel)
+        
+        # Header
+        header_layout = QHBoxLayout()
+        self.status_label = QLabel("Status: Ready")
+        self.status_label.setFont(QFont("Arial", 10))
+        
+        self.vad_indicator = QLabel("VAD: Inactive")
+        self.vad_indicator.setStyleSheet("background-color: gray; color: white; padding: 5px; border-radius: 5px;")
+        self.vad_indicator.setFixedSize(100, 30)
+        self.vad_indicator.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        
+        self.calibrate_btn = QPushButton("Calibrate Noise")
+        self.calibrate_btn.clicked.connect(self.start_calibration)
+        
+        header_layout.addWidget(self.status_label)
+        header_layout.addWidget(self.calibrate_btn)
+        header_layout.addStretch()
+        header_layout.addWidget(self.vad_indicator)
+        left_layout.addLayout(header_layout)
+        
+        # Current Speaker Card
+        speaker_card = QFrame()
+        speaker_card.setStyleSheet("background-color: #f0f0f0; border-radius: 10px; padding: 10px;")
+        speaker_card_layout = QVBoxLayout(speaker_card)
+        
+        self.speaker_label = QLabel("Speaker: Listening...")
+        self.speaker_label.setFont(QFont("Arial", 20, QFont.Weight.Bold))
+        self.speaker_label.setStyleSheet("color: #333;")
+        
+        self.confidence_label = QLabel("")
+        self.confidence_label.setFont(QFont("Arial", 12))
+        
+        speaker_card_layout.addWidget(self.speaker_label)
+        speaker_card_layout.addWidget(self.confidence_label)
+        left_layout.addWidget(speaker_card)
+        
+        # Waveform Plot
+        self.plot_widget = pg.PlotWidget(title="Real-time Audio Waveform")
+        self.plot_widget.setYRange(-1, 1)
+        self.plot_widget.setBackground('w')
+        self.plot_curve = self.plot_widget.plot(pen=pg.mkPen(color='#00AAFF', width=2))
+        left_layout.addWidget(self.plot_widget)
+        
+        # Audio Buffer
+        self.audio_buffer = np.zeros(HISTORY_SIZE)
+        
+        # Right Panel: Tabs for Profiles and History
+        right_panel = QTabWidget()
+        
+        # Profiles Tab
+        profiles_tab = QWidget()
+        profiles_layout = QVBoxLayout(profiles_tab)
+        
+        profiles_header = QLabel("Speaker Profiles")
+        profiles_header.setFont(QFont("Arial", 14, QFont.Weight.Bold))
+        profiles_layout.addWidget(profiles_header)
+        
+        self.profiles_list = QListWidget()
+        self.profiles_list.setStyleSheet("font-size: 12px;")
+        profiles_layout.addWidget(self.profiles_list)
+        
+        refresh_btn = QPushButton("Refresh Profiles")
+        refresh_btn.clicked.connect(self.refresh_profiles)
+        profiles_layout.addWidget(refresh_btn)
+        
+        right_panel.addTab(profiles_tab, "Profiles")
+        
+        # History Tab
+        history_tab = QWidget()
+        history_layout = QVBoxLayout(history_tab)
+        
+        history_header = QLabel("Event History")
+        history_header.setFont(QFont("Arial", 14, QFont.Weight.Bold))
+        history_layout.addWidget(history_header)
+        
+        self.history_list = QTextEdit()
+        self.history_list.setReadOnly(True)
+        self.history_list.setStyleSheet("font-family: monospace; font-size: 11px;")
+        history_layout.addWidget(self.history_list)
+        
+        clear_history_btn = QPushButton("Clear History")
+        clear_history_btn.clicked.connect(self.clear_history)
+        history_layout.addWidget(clear_history_btn)
+        
+        right_panel.addTab(history_tab, "History")
+        
+        # Splitter
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.addWidget(left_panel)
+        splitter.addWidget(right_panel)
+        splitter.setStretchFactor(0, 2)
+        splitter.setStretchFactor(1, 1)
+        
+        main_layout.addWidget(splitter)
+        
+        # Timer
+        self.timer = QTimer()
+        self.timer.setInterval(30)
+        self.timer.timeout.connect(self.update_loop)
+
+    def start_calibration(self):
+        self.status_label.setText("Status: Calibrating Noise... (3s)")
+        self.is_calibrating = True
+        self.calibration_buffer = []
+        self.calibrate_btn.setEnabled(False)
+
+    def refresh_profiles(self):
+        self.profiles_list.clear()
+        if self.speaker_id:
+            profiles = self.speaker_id.db.get_all_profiles()
+            for profile in profiles:
+                item_text = f"{profile['name']} - Samples: {profile['sample_count']}"
+                self.profiles_list.addItem(item_text)
+
+    def add_event(self, event_text):
+        timestamp = datetime.datetime.now().strftime("%H:%M:%S")
+        self.event_history.append(f"[{timestamp}] {event_text}")
+        self.history_list.append(f"[{timestamp}] {event_text}")
+        
+    def clear_history(self):
+        self.event_history.clear()
+        self.history_list.clear()
+
+    def update_loop(self):
+        while not self.audio_capture.queue.empty():
+            chunk = self.audio_capture.queue.get()
+            chunk = chunk.flatten()
+
+            # Calibration
+            if self.is_calibrating:
+                self.calibration_buffer.append(chunk)
+                if len(self.calibration_buffer) * CHUNK_SIZE >= SAMPLE_RATE * 3:
+                    full_noise = np.concatenate(self.calibration_buffer)
+                    self.noise_profile = full_noise
+                    self.is_calibrating = False
+                    self.status_label.setText("Status: Ready")
+                    self.calibrate_btn.setEnabled(True)
+                    self.add_event("Noise profile captured")
+                continue
+
+            # Noise Reduction
+            processed_chunk = chunk
+            if self.noise_profile is not None:
+                try:
+                    processed_chunk = nr.reduce_noise(y=chunk, sr=SAMPLE_RATE, y_noise=self.noise_profile, 
+                                                     stationary=True, n_fft=512, win_length=512, hop_length=128)
+                except:
+                    pass
+
+            # VAD
+            vad_prob = self.vad.process(processed_chunk)
+            is_speech = vad_prob > 0.5
+            
+            # VAD UI
+            if is_speech:
+                self.vad_indicator.setText("VAD: SPEECH")
+                self.vad_indicator.setStyleSheet("background-color: #00FF00; color: black; padding: 5px; border-radius: 5px;")
+            else:
+                self.vad_indicator.setText("VAD: Silence")
+                self.vad_indicator.setStyleSheet("background-color: gray; color: white; padding: 5px; border-radius: 5px;")
+
+            # Identification Logic
+            if self.speaker_id:
+                if is_speech:
+                    self.speech_buffer.append(processed_chunk)
+                    self.is_speaking = True
+                    self.silence_counter = 0
+                else:
+                    if self.is_speaking:
+                        self.silence_counter += 1
+                        if self.silence_counter > 10:
+                            self.process_speech_segment()
+                            self.is_speaking = False
+                            self.speech_buffer = []
+                            self.silence_counter = 0
+
+            # Visualization
+            self.audio_buffer = np.roll(self.audio_buffer, -len(processed_chunk))
+            self.audio_buffer[-len(processed_chunk):] = processed_chunk
+
+        self.plot_curve.setData(self.audio_buffer)
+
+    def process_speech_segment(self):
+        if not self.speech_buffer:
+            return
+            
+        full_audio = np.concatenate(self.speech_buffer)
+        duration = len(full_audio) / SAMPLE_RATE
+        
+        if duration < MIN_SPEECH_DURATION:
+            return
+
+        self.status_label.setText("Status: Identifying...")
+        
+        try:
+            result = self.speaker_id.identify(full_audio)
+            
+            if result['status'] == 'known':
+                text = f"Speaker: {result['name']}"
+                confidence = f"Confidence: {result['score']:.2f}"
+                self.speaker_label.setStyleSheet("color: #00AA00; font-size: 20px; font-weight: bold;")
+                self.add_event(f"Identified: {result['name']} (conf: {result['score']:.2f})")
+            elif result['status'] == 'new':
+                text = f"Speaker: {result['name']}"
+                confidence = "Status: New Profile Created"
+                self.speaker_label.setStyleSheet("color: #0000AA; font-size: 20px; font-weight: bold;")
+                self.add_event(f"New speaker: {result['name']}")
+                self.refresh_profiles()
+            else:
+                text = f"Speaker: Uncertain"
+                confidence = f"Best match: {result.get('best_guess', '?')} ({result['score']:.2f})"
+                self.speaker_label.setStyleSheet("color: #AA0000; font-size: 20px; font-weight: bold;")
+                self.add_event(f"Uncertain identification (score: {result['score']:.2f})")
+            
+            self.speaker_label.setText(text)
+            self.confidence_label.setText(confidence)
+            self.status_label.setText("Status: Ready")
+            
+        except Exception as e:
+            print(f"ID Failed: {e}")
+            self.status_label.setText(f"Status: Error - {str(e)[:30]}")
+            self.add_event(f"Error: {str(e)[:50]}")
+
+    def closeEvent(self, event):
+        self.audio_capture.stop()
+        event.accept()
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = VoicePrintApp()
+    window.show()
+    sys.exit(app.exec())

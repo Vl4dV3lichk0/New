@@ -10,8 +10,9 @@ import noisereduce as nr
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QHBoxLayout, 
                               QWidget, QLabel, QPushButton, QListWidget, QListWidgetItem,
                               QTabWidget, QLineEdit, QScrollArea, QGridLayout, QFrame,
-                              QSplitter, QTextEdit)
-from PyQt6.QtCore import QTimer, Qt, pyqtSignal, QObject
+                              QSplitter, QTextEdit, QDialog, QDialogButtonBox, QMessageBox,
+                              QInputDialog)
+from PyQt6.QtCore import QTimer, Qt, pyqtSignal, QObject, QThread
 from PyQt6.QtGui import QFont
 import pyqtgraph as pg
 
@@ -99,10 +100,26 @@ class VADWrapper:
         speech_prob = self.model(tensor, SAMPLE_RATE).item()
         return speech_prob
 
+class IdentificationWorker(QThread):
+    """Async worker for speaker identification to prevent UI freeze"""
+    finished = pyqtSignal(dict)
+    
+    def __init__(self, speaker_id, audio_data):
+        super().__init__()
+        self.speaker_id = speaker_id
+        self.audio_data = audio_data
+    
+    def run(self):
+        try:
+            result = self.speaker_id.identify(self.audio_data)
+            self.finished.emit(result)
+        except Exception as e:
+            self.finished.emit({"status": "error", "msg": str(e)})
+
 class VoicePrintApp(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("VoicePrint ID - Real-time Speaker Identification")
+        self.setWindowTitle("VoicePrint ID v0.2 - Real-time Speaker Identification")
         self.resize(1400, 800)
 
         # Components
@@ -129,6 +146,9 @@ class VoicePrintApp(QMainWindow):
         
         # Event History
         self.event_history = []
+        
+        # Worker for async identification
+        self.identification_worker = None
 
         # Setup UI
         self.setup_ui()
@@ -204,11 +224,29 @@ class VoicePrintApp(QMainWindow):
         
         self.profiles_list = QListWidget()
         self.profiles_list.setStyleSheet("font-size: 12px;")
+        self.profiles_list.itemDoubleClicked.connect(self.rename_profile_dialog)
         profiles_layout.addWidget(self.profiles_list)
         
-        refresh_btn = QPushButton("Refresh Profiles")
+        # Profile Management Buttons
+        profile_buttons = QHBoxLayout()
+        
+        refresh_btn = QPushButton("Refresh")
         refresh_btn.clicked.connect(self.refresh_profiles)
-        profiles_layout.addWidget(refresh_btn)
+        profile_buttons.addWidget(refresh_btn)
+        
+        rename_btn = QPushButton("Rename")
+        rename_btn.clicked.connect(self.rename_profile_dialog)
+        profile_buttons.addWidget(rename_btn)
+        
+        merge_btn = QPushButton("Merge")
+        merge_btn.clicked.connect(self.merge_profiles_dialog)
+        profile_buttons.addWidget(merge_btn)
+        
+        delete_btn = QPushButton("Delete")
+        delete_btn.clicked.connect(self.delete_profile_dialog)
+        profile_buttons.addWidget(delete_btn)
+        
+        profiles_layout.addLayout(profile_buttons)
         
         right_panel.addTab(profiles_tab, "Profiles")
         
@@ -254,10 +292,73 @@ class VoicePrintApp(QMainWindow):
     def refresh_profiles(self):
         self.profiles_list.clear()
         if self.speaker_id:
-            profiles = self.speaker_id.db.get_all_profiles()
+            self.speaker_id.profiles = self.speaker_id.db.get_all_profiles()
+            profiles = self.speaker_id.profiles
             for profile in profiles:
-                item_text = f"{profile['name']} - Samples: {profile['sample_count']}"
-                self.profiles_list.addItem(item_text)
+                item_text = f"{profile['name']} - Samples: {profile['sample_count']} (ID: {profile['id'][:8]})"
+                item = QListWidgetItem(item_text)
+                item.setData(Qt.ItemDataRole.UserRole, profile['id'])
+                self.profiles_list.addItem(item)
+
+    def rename_profile_dialog(self):
+        current_item = self.profiles_list.currentItem()
+        if not current_item:
+            QMessageBox.warning(self, "No Selection", "Please select a profile to rename.")
+            return
+        
+        profile_id = current_item.data(Qt.ItemDataRole.UserRole)
+        current_name = current_item.text().split(" - ")[0]
+        
+        new_name, ok = QInputDialog.getText(self, "Rename Profile", 
+                                           f"Enter new name for '{current_name}':",
+                                           text=current_name)
+        if ok and new_name:
+            self.speaker_id.db.rename_profile(profile_id, new_name)
+            self.refresh_profiles()
+            self.add_event(f"Renamed profile to '{new_name}'")
+
+    def merge_profiles_dialog(self):
+        selected_items = self.profiles_list.selectedItems()
+        if len(selected_items) != 2:
+            QMessageBox.warning(self, "Invalid Selection", 
+                              "Please select exactly 2 profiles to merge.\n(Hold Ctrl to select multiple)")
+            return
+        
+        source_id = selected_items[0].data(Qt.ItemDataRole.UserRole)
+        target_id = selected_items[1].data(Qt.ItemDataRole.UserRole)
+        source_name = selected_items[0].text().split(" - ")[0]
+        target_name = selected_items[1].text().split(" - ")[0]
+        
+        reply = QMessageBox.question(self, "Confirm Merge",
+                                    f"Merge '{source_name}' into '{target_name}'?\n\n" +
+                                    f"This will:\n- Combine embeddings\n- Delete '{source_name}'\n- Keep '{target_name}'",
+                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        
+        if reply == QMessageBox.StandardButton.Yes:
+            success = self.speaker_id.db.merge_profiles(source_id, target_id)
+            if success:
+                self.refresh_profiles()
+                self.add_event(f"Merged '{source_name}' into '{target_name}'")
+            else:
+                QMessageBox.critical(self, "Error", "Failed to merge profiles.")
+
+    def delete_profile_dialog(self):
+        current_item = self.profiles_list.currentItem()
+        if not current_item:
+            QMessageBox.warning(self, "No Selection", "Please select a profile to delete.")
+            return
+        
+        profile_id = current_item.data(Qt.ItemDataRole.UserRole)
+        profile_name = current_item.text().split(" - ")[0]
+        
+        reply = QMessageBox.question(self, "Confirm Delete",
+                                    f"Delete profile '{profile_name}'?\n\nThis cannot be undone.",
+                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        
+        if reply == QMessageBox.StandardButton.Yes:
+            self.speaker_id.db.delete_profile(profile_id)
+            self.refresh_profiles()
+            self.add_event(f"Deleted profile '{profile_name}'")
 
     def add_event(self, event_text):
         timestamp = datetime.datetime.now().strftime("%H:%M:%S")
@@ -337,39 +438,50 @@ class VoicePrintApp(QMainWindow):
         if duration < MIN_SPEECH_DURATION:
             return
 
+        # Check if already processing
+        if self.identification_worker and self.identification_worker.isRunning():
+            print("Previous identification still running, skipped")
+            return
+
         self.status_label.setText("Status: Identifying...")
         
-        try:
-            result = self.speaker_id.identify(full_audio)
-            
-            if result['status'] == 'known':
-                text = f"Speaker: {result['name']}"
-                confidence = f"Confidence: {result['score']:.2f}"
-                self.speaker_label.setStyleSheet("color: #00AA00; font-size: 20px; font-weight: bold;")
-                self.add_event(f"Identified: {result['name']} (conf: {result['score']:.2f})")
-            elif result['status'] == 'new':
-                text = f"Speaker: {result['name']}"
-                confidence = "Status: New Profile Created"
-                self.speaker_label.setStyleSheet("color: #0000AA; font-size: 20px; font-weight: bold;")
-                self.add_event(f"New speaker: {result['name']}")
-                self.refresh_profiles()
-            else:
-                text = f"Speaker: Uncertain"
-                confidence = f"Best match: {result.get('best_guess', '?')} ({result['score']:.2f})"
-                self.speaker_label.setStyleSheet("color: #AA0000; font-size: 20px; font-weight: bold;")
-                self.add_event(f"Uncertain identification (score: {result['score']:.2f})")
-            
-            self.speaker_label.setText(text)
-            self.confidence_label.setText(confidence)
-            self.status_label.setText("Status: Ready")
-            
-        except Exception as e:
-            print(f"ID Failed: {e}")
-            self.status_label.setText(f"Status: Error - {str(e)[:30]}")
-            self.add_event(f"Error: {str(e)[:50]}")
+        # Start async identification
+        self.identification_worker = IdentificationWorker(self.speaker_id, full_audio)
+        self.identification_worker.finished.connect(self.on_identification_completed)
+        self.identification_worker.start()
+
+    def on_identification_completed(self, result):
+        """Called when async identification completes"""
+        if result['status'] == 'known':
+            text = f"Speaker: {result['name']}"
+            confidence = f"Confidence: {result['score']:.2f}"
+            self.speaker_label.setStyleSheet("color: #00AA00; font-size: 20px; font-weight: bold;")
+            self.add_event(f"Identified: {result['name']} (conf: {result['score']:.2f})")
+        elif result['status'] == 'new':
+            text = f"Speaker: {result['name']}"
+            confidence = "Status: New Profile Created"
+            self.speaker_label.setStyleSheet("color: #0000AA; font-size: 20px; font-weight: bold;")
+            self.add_event(f"New speaker: {result['name']}")
+            self.refresh_profiles()
+        elif result['status'] == 'error':
+            text = "Speaker: Error"
+            confidence = f"Error: {result.get('msg', 'Unknown')[:50]}"
+            self.speaker_label.setStyleSheet("color: #AA0000; font-size: 20px; font-weight: bold;")
+            self.add_event(f"Error: {result.get('msg', 'Unknown')[:50]}")
+        else:
+            text = f"Speaker: Uncertain"
+            confidence = f"Best match: {result.get('best_guess', '?')} ({result['score']:.2f})"
+            self.speaker_label.setStyleSheet("color: #AA0000; font-size: 20px; font-weight: bold;")
+            self.add_event(f"Uncertain identification (score: {result['score']:.2f})")
+        
+        self.speaker_label.setText(text)
+        self.confidence_label.setText(confidence)
+        self.status_label.setText("Status: Ready")
 
     def closeEvent(self, event):
         self.audio_capture.stop()
+        if self.identification_worker and self.identification_worker.isRunning():
+            self.identification_worker.wait()
         event.accept()
 
 if __name__ == "__main__":

@@ -94,6 +94,59 @@ class SpeakerDatabase:
                        (now, uid))
         self.conn.commit()
 
+    def rename_profile(self, uid, new_name):
+        """Rename a speaker profile"""
+        cursor = self.conn.cursor()
+        cursor.execute("UPDATE speakers SET name = ? WHERE id = ?", (new_name, uid))
+        self.conn.commit()
+        return True
+
+    def merge_profiles(self, source_uid, target_uid):
+        """
+        Merge source profile into target profile.
+        Averages embeddings and combines sample counts.
+        Deletes source profile.
+        """
+        cursor = self.conn.cursor()
+        
+        # Get both profiles
+        cursor.execute("SELECT embedding, sample_count FROM speakers WHERE id = ?", (source_uid,))
+        source_row = cursor.fetchone()
+        if not source_row:
+            return False
+            
+        cursor.execute("SELECT embedding, sample_count FROM speakers WHERE id = ?", (target_uid,))
+        target_row = cursor.fetchone()
+        if not target_row:
+            return False
+        
+        source_emb = np.frombuffer(source_row[0], dtype=np.float32)
+        source_count = source_row[1]
+        target_emb = np.frombuffer(target_row[0], dtype=np.float32)
+        target_count = target_row[1]
+        
+        # Weighted average of embeddings
+        total_count = source_count + target_count
+        merged_emb = (source_emb * source_count + target_emb * target_count) / total_count
+        
+        # Update target profile
+        now = datetime.datetime.now().isoformat()
+        cursor.execute("UPDATE speakers SET embedding = ?, sample_count = ?, last_seen = ? WHERE id = ?",
+                      (merged_emb.tobytes(), total_count, now, target_uid))
+        
+        # Delete source profile
+        cursor.execute("DELETE FROM speakers WHERE id = ?", (source_uid,))
+        
+        self.conn.commit()
+        return True
+
+    def delete_profile(self, uid):
+        """Delete a speaker profile"""
+        cursor = self.conn.cursor()
+        cursor.execute("DELETE FROM speakers WHERE id = ?", (uid,))
+        self.conn.commit()
+        return True
+
 class SpeakerIdentifier:
     def __init__(self, db_path="voiceprint.db"):
         self.extractor = EmbeddingExtractor()

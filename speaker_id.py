@@ -1,10 +1,15 @@
+import os
+import sys
 import sqlite3
 import uuid
 import numpy as np
 import torch
 import datetime
-import os
-import sys
+
+# CRITICAL FIX for Windows [WinError 1314]
+# Disable symlinks completely - forces copy instead
+os.environ['HF_HUB_DISABLE_SYMLINKS_WARNING'] = '1'
+os.environ['HF_HUB_DISABLE_SYMLINKS'] = '1'
 
 # Try to import speechbrain, handle if missing
 try:
@@ -26,9 +31,12 @@ class EmbeddingExtractor:
         os.environ['HF_HUB_DISABLE_SYMLINKS'] = '1'  # Force copy instead of symlink
         
         # Use local directory to avoid cache issues
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        model_dir = os.path.join(base_dir, "pretrained_models", "spkrec-ecapa-voxceleb")
+
         self.verification = SpeakerRecognition.from_hparams(
             source="speechbrain/spkrec-ecapa-voxceleb",
-            savedir="pretrained_models/spkrec-ecapa-voxceleb",
+            savedir=model_dir,
             run_opts={"device": "cpu"}  # Force CPU for prototype compatibility
         )
         print("ECAPA-TDNN loaded.")
@@ -53,6 +61,11 @@ class EmbeddingExtractor:
 
 class SpeakerDatabase:
     def __init__(self, db_path="voiceprint.db"):
+        # Ensure db_path is absolute
+        if not os.path.isabs(db_path):
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+            db_path = os.path.join(base_dir, db_path)
+            
         self.conn = sqlite3.connect(db_path, check_same_thread=False)
         self.create_table()
 

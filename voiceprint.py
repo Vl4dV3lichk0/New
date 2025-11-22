@@ -1,10 +1,16 @@
 import sys
+import os
 import queue
 import time
 import threading
 import datetime
 import numpy as np
 import sounddevice as sd
+
+# CRITICAL FIX for Windows [WinError 1314]
+# Disable symlinks completely - forces copy instead
+os.environ['HF_HUB_DISABLE_SYMLINKS_WARNING'] = '1'
+os.environ['HF_HUB_DISABLE_SYMLINKS'] = '1'
 import torch
 import noisereduce as nr
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QVBoxLayout, QHBoxLayout, 
@@ -81,23 +87,63 @@ class AudioCapture:
 class VADWrapper:
     def __init__(self):
         print("Loading Silero VAD...")
-        self.model, utils = torch.hub.load(repo_or_dir='snakers4/silero-vad',
-                                           model='silero_vad',
-                                           force_reload=False,
-                                           trust_repo=True)
-        (self.get_speech_timestamps,
-         self.save_audio,
-         self.read_audio,
-         self.VADIterator,
-         self.collect_chunks) = utils
-        self.model.eval()
-        print("Silero VAD loaded.")
+        
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        hub_dir = os.path.join(base_dir, "pretrained_models", "torch_hub")
+        repo_dir = os.path.join(hub_dir, "snakers4_silero-vad_master")
+        
+        # Ensure repo is downloaded
+        if not os.path.exists(repo_dir):
+            os.makedirs(hub_dir, exist_ok=True)
+            torch.hub.set_dir(hub_dir)
+            try:
+                # This might fail at the model loading stage, but will download the repo
+                torch.hub.load(repo_or_dir='snakers4/silero-vad',
+                             model='silero_vad',
+                             force_reload=False,
+                             trust_repo=True)
+            except RuntimeError:
+                pass # Expected failure on Windows with Cyrillic paths
+            except Exception as e:
+                print(f"Warning during VAD download: {e}")
+
+        # Add src to sys.path to import utils
+        src_dir = os.path.join(repo_dir, "src")
+        if src_dir not in sys.path:
+            sys.path.append(src_dir)
+            
+        try:
+            from silero_vad import utils_vad
+            
+            # Load model manually using file object to handle Cyrillic paths
+            model_path = os.path.join(src_dir, "silero_vad", "data", "silero_vad.jit")
+            with open(model_path, 'rb') as f:
+                self.model = torch.jit.load(f)
+            self.model.eval()
+            
+            # Bind utils
+            self.get_speech_timestamps = utils_vad.get_speech_timestamps
+            self.save_audio = utils_vad.save_audio
+            self.read_audio = utils_vad.read_audio
+            self.VADIterator = utils_vad.VADIterator
+            self.collect_chunks = utils_vad.collect_chunks
+            
+            print("Silero VAD loaded successfully (manual mode).")
+            
+        except Exception as e:
+            print(f"Critical Error loading VAD: {e}")
+            # Fallback to dummy model if everything fails
+            self.model = lambda x, y: torch.tensor([[0.0]])
+            self.get_speech_timestamps = lambda x, y, z: []
 
     def process(self, audio_chunk):
         tensor = torch.from_numpy(audio_chunk).float()
         if tensor.ndim == 1:
             tensor = tensor.unsqueeze(0)
-        speech_prob = self.model(tensor, SAMPLE_RATE).item()
+        try:
+            speech_prob = self.model(tensor, SAMPLE_RATE).item()
+        except:
+            speech_prob = 0.0
         return speech_prob
 
 class IdentificationWorker(QThread):
@@ -134,7 +180,10 @@ class VoicePrintApp(QMainWindow):
         if HAS_SPEAKER_ID:
             print("Initializing Speaker Identifier...")
             try:
-                self.speaker_id = SpeakerIdentifier()
+                # Use local database path
+                base_dir = os.path.dirname(os.path.abspath(__file__))
+                db_path = os.path.join(base_dir, "voiceprint.db")
+                self.speaker_id = SpeakerIdentifier(db_path=db_path)
                 print("Speaker Identifier Ready.")
             except Exception as e:
                 print(f"Failed to init SpeakerIdentifier: {e}")
@@ -333,22 +382,6 @@ class VoicePrintApp(QMainWindow):
         # Waveform
         self.plot_widget = pg.PlotWidget(title="<span style='color: #e0e0e0; font-size: 15pt; font-weight: bold;'>Real-time Audio Waveform</span>")
         self.plot_widget.setYRange(-1, 1)
-        
-        self.speaker_opacity = QGraphicsOpacityEffect()
-        self.speaker_opacity.setOpacity(1.0)
-        self.speaker_label.setGraphicsEffect(self.speaker_opacity)
-        
-        self.confidence_label = QLabel("")
-        self.confidence_label.setFont(QFont("Arial", 15))
-        self.confidence_label.setStyleSheet("color: #b5b5d0; background: transparent;")
-        
-        speaker_card_layout.addWidget(self.speaker_label)
-        speaker_card_layout.addWidget(self.confidence_label)
-        left_layout.addWidget(speaker_card)
-        
-        # Waveform
-        self.plot_widget = pg.PlotWidget(title="<span style='color: #e0e0e0; font-size: 15pt; font-weight: bold;'>Real-time Audio Waveform</span>")
-        self.plot_widget.setYRange(-1, 1)
         self.plot_widget.setBackground('#1e1e2f')
         self.plot_widget.showGrid(x=True, y=True, alpha=0.12)
         
@@ -373,7 +406,8 @@ class VoicePrintApp(QMainWindow):
         profiles_layout.addWidget(profiles_header)
         
         self.profiles_list = QListWidget()
-        self.profiles_list. setStyleSheet("font-size: 14px; font-weight: 500;")
+        self.profiles_list.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self.profiles_list.setStyleSheet("font-size: 14px; font-weight: 500;")
         self.profiles_list.itemDoubleClicked.connect(self.rename_profile_dialog)
         profiles_layout.addWidget(self.profiles_list)
         
@@ -485,7 +519,7 @@ class VoicePrintApp(QMainWindow):
             fade_in.setEasingCurve(QEasingCurve.Type.InOutQuad)
             fade_in.start()
         
-        fade_out.finished.connect(update_text(text, color, confidence))
+        fade_out.finished.connect(lambda: update_text(text, color, confidence))
         fade_out.start()
 
     def start_calibration(self):

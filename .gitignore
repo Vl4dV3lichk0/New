@@ -14,7 +14,7 @@ dist/
 *.egg-info/
 
 # Database
-*.db
+#*.db
 *.sqlite
 *.sqlite3
 

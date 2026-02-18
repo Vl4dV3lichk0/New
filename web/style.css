@@ -243,6 +243,10 @@ body {
   border: 1px solid var(--border-subtle);
 }
 
+[data-theme="light"] .record-visual {
+  background: linear-gradient(145deg, #ffffff, #e9eef8);
+}
+
 #waveCanvas {
   width: 100%;
   height: 100%;
@@ -346,6 +350,12 @@ body {
   cursor: pointer;
   transition: border-color var(--transition-fast), background var(--transition-fast),
     transform var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+[data-theme="light"] .dropzone {
+  border-color: rgba(148, 163, 184, 0.9);
+  background: radial-gradient(circle at top left, rgba(15, 114, 255, 0.06), transparent 60%),
+    rgba(248, 250, 255, 0.98);
 }
 
 .dropzone.dragover {
@@ -470,6 +480,10 @@ body {
   background: radial-gradient(circle at top, rgba(15, 23, 42, 0.9), rgba(3, 7, 18, 0.95));
   border: 1px solid var(--border-subtle);
   display: block;
+}
+
+[data-theme="light"] .viz-canvas {
+  background: radial-gradient(circle at top, #ffffff, #e5ebf7);
 }
 
 .panel-side {

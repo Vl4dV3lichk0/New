@@ -337,6 +337,8 @@ function updateResultView(data) {
       }
     </div>
   `;
+
+  updateVisualizations(data);
 }
 
 recordButton.addEventListener("click", async () => {
@@ -450,12 +452,62 @@ function initStaticCanvases() {
     canvas.width = width * window.devicePixelRatio;
     canvas.height = height * window.devicePixelRatio;
     ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
-    const gradient = ctx.createLinearGradient(0, 0, width, height);
-    gradient.addColorStop(0, "rgba(76,141,255,0.4)");
-    gradient.addColorStop(1, "rgba(62,207,142,0.2)");
-    ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, width, height);
+    ctx.clearRect(0, 0, width, height);
   });
+}
+
+function updateVisualizations(data) {
+  if (data.waveform && waveformStatic) {
+    const samples = data.waveform.samples || [];
+    const ctx = waveformStatic.getContext("2d");
+    const { width, height } = waveformStatic.getBoundingClientRect();
+    const w = width;
+    const h = height;
+    ctx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    if (samples.length > 1) {
+      ctx.lineWidth = 2;
+      const gradient = ctx.createLinearGradient(0, 0, w, h);
+      gradient.addColorStop(0, "#4c8dff");
+      gradient.addColorStop(1, "#3ecf8e");
+      ctx.strokeStyle = gradient;
+      ctx.beginPath();
+      const step = w / (samples.length - 1);
+      let x = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const v = samples[i];
+        const y = h / 2 - (v * h) / 2;
+        if (i === 0) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+        x += step;
+      }
+      ctx.stroke();
+    }
+  }
+
+  if (data.spectrogram && data.spectrogram.image && spectrogramStatic) {
+    const img = new Image();
+    img.onload = () => {
+      const ctx = spectrogramStatic.getContext("2d");
+      const { width, height } = spectrogramStatic.getBoundingClientRect();
+      const w = width;
+      const h = height;
+      ctx.setTransform(
+        window.devicePixelRatio,
+        0,
+        0,
+        window.devicePixelRatio,
+        0,
+        0
+      );
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(img, 0, 0, w, h);
+    };
+    img.src = data.spectrogram.image;
+  }
 }
 
 window.addEventListener("load", initStaticCanvases);

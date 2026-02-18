@@ -1,15 +1,17 @@
+import base64
 import io
-import os
 from typing import List
 
+import librosa
+import matplotlib.pyplot as plt
 import numpy as np
 import soundfile as sf
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
 from core.identifier import SpeakerIdentifier
-from core.database import SpeakerDatabase
 
 
 app = FastAPI(title="VoicePrint ID API", version="0.1.0")
@@ -32,10 +34,56 @@ def _load_audio_bytes_to_mono_16k(data: bytes) -> np.ndarray:
     # resample if needed
     target_sr = 16000
     if sr != target_sr:
-        import librosa
-
         audio = librosa.resample(audio, orig_sr=sr, target_sr=target_sr)
     return audio.astype(np.float32)
+
+
+def _build_visualizations(audio: np.ndarray, sr: int = 16000) -> dict:
+    """Prepare lightweight waveform data and spectrogram PNG (base64)."""
+    # waveform (downsampled for drawing)
+    max_points = 800
+    if len(audio) > max_points:
+        step = len(audio) // max_points
+        wf_samples = audio[::step][:max_points]
+    else:
+        wf_samples = audio
+
+    # spectrogram image
+    try:
+        spec = librosa.feature.melspectrogram(
+            y=audio, sr=sr, n_fft=512, hop_length=256, n_mels=64
+        )
+        spec_db = librosa.power_to_db(spec, ref=np.max)
+
+        fig, ax = plt.subplots(figsize=(3.6, 2.0), dpi=120)
+        ax.axis("off")
+        librosa.display.specshow(  # type: ignore[attr-defined]
+            spec_db,
+            sr=sr,
+            hop_length=256,
+            x_axis=None,
+            y_axis=None,
+            cmap="magma",
+        )
+        buf = io.BytesIO()
+        plt.tight_layout(pad=0)
+        fig.savefig(buf, format="png", bbox_inches="tight", pad_inches=0)
+        plt.close(fig)
+        buf.seek(0)
+        b64 = base64.b64encode(buf.read()).decode("ascii")
+        spec_image = f"data:image/png;base64,{b64}"
+    except Exception:
+        spec_image = None
+
+    return {
+        "waveform": {
+            "samples": wf_samples.tolist(),
+            "sample_rate": sr,
+        },
+        "spectrogram": {
+            "image": spec_image,
+        },
+    }
 
 
 _identifier = SpeakerIdentifier(db_path="voiceprint.db")
@@ -52,7 +100,9 @@ async def identify_file(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail=f"Cannot read audio: {exc}") from exc
 
     result = _identifier.identify(audio)
-    return JSONResponse(content=result.__dict__)
+    vis = _build_visualizations(audio)
+    payload = {**result.__dict__, **vis}
+    return JSONResponse(content=payload)
 
 
 @app.get("/api/profiles")
@@ -105,7 +155,8 @@ async def identify_batch(files: List[UploadFile] = File(...)):
         try:
             audio = _load_audio_bytes_to_mono_16k(raw)
             res = _identifier.identify(audio)
-            results.append({"file": f.filename, **res.__dict__})
+            vis = _build_visualizations(audio)
+            results.append({"file": f.filename, **res.__dict__, **vis})
         except Exception as exc:  # noqa: BLE001
             results.append(
                 {
@@ -120,4 +171,20 @@ async def identify_batch(files: List[UploadFile] = File(...)):
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+
+# Serve static web UI from /web (optional, for convenience)
+app.mount(
+    "/web",
+    StaticFiles(directory="web", html=True),
+    name="web",
+)
+
+
+@app.get("/", include_in_schema=False)
+async def root():
+    """Redirect bare / to web UI."""
+    return RedirectResponse(url="/web/")
+
+
 

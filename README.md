@@ -16,7 +16,7 @@ pip install -r requirements.txt
 pip install "huggingface_hub<0.27"
 ```
 
-## Запуск приложения
+## Запуск десктопного приложения (PyQt)
 
 ```bash
 python voiceprint.py
@@ -28,7 +28,38 @@ python voiceprint.py
 
 Это может занять несколько минут.
 
-## Использование
+## Запуск веб-приложения (новый интерфейс)
+
+### 1. Установка зависимостей
+
+```bash
+pip install -r requirements.txt
+```
+
+### 2. Запуск back-end (FastAPI)
+
+Из папки `New`:
+
+```bash
+uvicorn backend.app:app --reload
+```
+
+Бэкенд поднимется на `http://127.0.0.1:8000`, проверка:
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
+### 3. Запуск front-end
+
+Фронтенд — это статическая папка `web/` (HTML+CSS+JS).
+
+- Откройте файл `web/index.html` в браузере  
+  (для работы загрузки файлов и микрофона этого достаточно).
+
+Либо раздавайте статику любым веб-сервером (Nginx, `python -m http.server` и т.п.).
+
+## Использование (PyQt-версия)
 
 1. **Запустите приложение**: `python voiceprint.py`
 2. **Калибровка шума** (опционально): Нажмите "Calibrate Noise (3s)" и сохраните тишину 3 секунды

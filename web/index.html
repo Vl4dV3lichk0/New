@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <title>VoicePrint ID Web</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="app-root">
+      <header class="app-header glass">
+        <div class="logo">
+          <div class="logo-mark"></div>
+          <div class="logo-text">
+            <span class="logo-title">VoicePrint ID</span>
+            <span class="logo-subtitle">Web · Speaker Identification</span>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="themeToggle" class="icon-button" aria-label="Toggle theme">
+            <span class="icon-sun">☀️</span>
+            <span class="icon-moon">🌙</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="app-main">
+        <section class="panel panel-main glass">
+          <div class="panel-header">
+            <h2>Онлайн идентификация</h2>
+            <p>Запишите голос через микрофон или загрузите аудиофайл.</p>
+          </div>
+
+          <div class="grid-2">
+            <div class="card card-record glass">
+              <div class="card-header">
+                <h3>Микрофон</h3>
+                <span class="badge badge-soft">Real‑time</span>
+              </div>
+
+              <div class="record-visual">
+                <canvas id="waveCanvas"></canvas>
+                <div class="record-pulse" id="recordPulse"></div>
+              </div>
+
+              <div class="record-controls">
+                <button id="recordButton" class="btn-primary">
+                  <span class="btn-icon">●</span>
+                  <span class="btn-label">Начать запись</span>
+                </button>
+                <span id="recordStatus" class="muted">Микрофон выключен</span>
+              </div>
+            </div>
+
+            <div class="card card-upload glass">
+              <div class="card-header">
+                <h3>Файлы</h3>
+                <span class="badge badge-soft">Single / Batch</span>
+              </div>
+
+              <div id="dropZone" class="dropzone">
+                <input
+                  id="fileInput"
+                  type="file"
+                  accept="audio/*"
+                  multiple
+                  hidden
+                />
+                <p class="drop-title">Перетащите файлы сюда</p>
+                <p class="drop-subtitle">или нажмите, чтобы выбрать</p>
+                <p class="drop-hint">Поддерживаются WAV, MP3, OGG и др.</p>
+              </div>
+
+              <div id="fileResults" class="file-results"></div>
+            </div>
+          </div>
+
+          <div class="card card-result glass">
+            <div class="card-header">
+              <h3>Результат</h3>
+            </div>
+            <div id="resultContent" class="result-content muted">
+              Ожидание данных…
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card glass">
+              <div class="card-header">
+                <h3>Вейформ</h3>
+              </div>
+              <canvas id="waveformStatic" class="viz-canvas"></canvas>
+            </div>
+            <div class="card glass">
+              <div class="card-header">
+                <h3>Спектрограмма</h3>
+              </div>
+              <canvas id="spectrogramStatic" class="viz-canvas"></canvas>
+            </div>
+          </div>
+        </section>
+
+        <aside class="panel panel-side glass">
+          <div class="panel-header">
+            <h2>Профили</h2>
+            <p>Список известных спикеров.</p>
+          </div>
+
+          <div id="profilesList" class="profiles-list"></div>
+
+          <div class="profiles-actions">
+            <button id="refreshProfiles" class="btn-ghost">Обновить</button>
+          </div>
+        </aside>
+      </main>
+
+      <footer class="app-footer">
+        <span id="backendStatus" class="status-dot status-offline">
+          Backend: offline
+        </span>
+      </footer>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+  </html>
+

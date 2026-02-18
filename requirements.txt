@@ -8,3 +8,10 @@ torchaudio>=2.0.0
 scipy>=1.11.0
 speechbrain>=1.0.0
 huggingface_hub<0.27.0
+
+# Web backend
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+soundfile>=0.12.1
+librosa>=0.10.1
+python-multipart>=0.0.9

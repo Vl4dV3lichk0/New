@@ -24,6 +24,8 @@ let audioContext = null;
 let analyser = null;
 let animationId = null;
 let selectedProfileIds = [];
+const tabButtons = document.querySelectorAll(".tab-button");
+const tabPanes = document.querySelectorAll(".tab-pane");
 
 function setTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
@@ -94,6 +96,16 @@ function renderProfiles(profiles) {
 refreshProfilesBtn.addEventListener("click", fetchProfiles);
 fetchProfiles();
 
+tabButtons.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tab = btn.dataset.tab;
+    tabButtons.forEach((b) => b.classList.toggle("active", b === btn));
+    tabPanes.forEach((pane) =>
+      pane.classList.toggle("active", pane.id === `tab-${tab}`)
+    );
+  });
+});
+
 function toggleProfileSelection(id, rowEl) {
   if (selectedProfileIds.includes(id)) {
     selectedProfileIds = selectedProfileIds.filter((x) => x !== id);
@@ -101,6 +113,10 @@ function toggleProfileSelection(id, rowEl) {
   } else {
     selectedProfileIds.push(id);
     rowEl.classList.add("selected");
+  }
+
+  if (selectedProfileIds.length === 1) {
+    loadProfileDetails(selectedProfileIds[0]);
   }
 }
 
@@ -159,15 +175,24 @@ mergeProfilesBtn.addEventListener("click", async () => {
     return;
   }
   const [sourceId, targetId] = selectedProfileIds;
+   const newName = prompt(
+    "Введите итоговое имя профиля (оставьте пустым, чтобы сохранить имя второго):",
+    ""
+  ) || "";
   const confirmMerge = confirm(
     "Объединить первый выбранный профиль во второй? Первый будет удалён."
   );
   if (!confirmMerge) return;
 
   try {
-    const url = `${API_BASE}/api/profiles/merge?source_id=${encodeURIComponent(
-      sourceId
-    )}&target_id=${encodeURIComponent(targetId)}`;
+    const params = new URLSearchParams({
+      source_id: sourceId,
+      target_id: targetId,
+    });
+    if (newName.trim()) {
+      params.append("new_name", newName.trim());
+    }
+    const url = `${API_BASE}/api/profiles/merge?${params.toString()}`;
     const res = await fetch(url, { method: "POST" });
     if (!res.ok) throw new Error(await res.text());
     await fetchProfiles();
@@ -175,6 +200,62 @@ mergeProfilesBtn.addEventListener("click", async () => {
     alert(`Ошибка объединения: ${e}`);
   }
 });
+
+async function loadProfileDetails(id) {
+  const metaEl = document.getElementById("profileMeta");
+  const samplesEl = document.getElementById("profileSamples");
+  metaEl.textContent = "Загрузка профиля…";
+  samplesEl.textContent = "Загрузка аудиозаписей…";
+
+  try {
+    const [detailsRes, samplesRes] = await Promise.all([
+      fetch(`${API_BASE}/api/profiles/${encodeURIComponent(id)}/details`),
+      fetch(`${API_BASE}/api/profiles/${encodeURIComponent(id)}/samples`),
+    ]);
+    if (!detailsRes.ok) throw new Error(await detailsRes.text());
+    if (!samplesRes.ok) throw new Error(await samplesRes.text());
+    const details = await detailsRes.json();
+    const samplesData = await samplesRes.json();
+
+    metaEl.innerHTML = `
+      <div><strong>${details.name}</strong></div>
+      <div class="muted" style="margin-top:4px;">ID: ${details.id}</div>
+      <div class="muted" style="margin-top:4px;">
+        Создан: ${details.created_at || "—"}<br/>
+        Последний раз: ${details.last_seen || "—"}<br/>
+        Сэмплов: ${details.sample_count}
+      </div>
+    `;
+
+    const samples = samplesData.samples || [];
+    if (!samples.length) {
+      samplesEl.textContent = "Для этого профиля ещё нет сохранённых записей.";
+    } else {
+      samplesEl.innerHTML = "";
+      samples.forEach((s) => {
+        const row = document.createElement("div");
+        row.className = "sample-row";
+        row.innerHTML = `
+          <div class="sample-main">
+            <span>${s.created_at}</span>
+            <span class="sample-meta">
+              Длительность: ${s.duration?.toFixed
+                ? s.duration.toFixed(2)
+                : s.duration} c · источник: ${s.source}
+            </span>
+          </div>
+          <a class="sample-link" href="${s.url}" target="_blank" rel="noopener noreferrer">
+            Открыть
+          </a>
+        `;
+        samplesEl.appendChild(row);
+      });
+    }
+  } catch (e) {
+    metaEl.textContent = `Ошибка загрузки профиля: ${e}`;
+    samplesEl.textContent = "";
+  }
+}
 
 dropZone.addEventListener("click", () => fileInput.click());
 dropZone.addEventListener("dragover", (e) => {
@@ -228,7 +309,15 @@ async function identifySingle(file) {
       method: "POST",
       body: formData,
     });
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+      const text = await res.text();
+      throw new Error(`Сервер вернул не-JSON ответ: ${text.slice(0, 200)}`);
+    }
     const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || JSON.stringify(data));
+    }
     updateResultView(data);
     updateFileBadge(row, data);
   } catch (e) {
@@ -236,7 +325,7 @@ async function identifySingle(file) {
     row
       .querySelector(".file-result-badge")
       .classList.add("error", "file-result-badge");
-    resultContent.textContent = `Ошибка: ${e}`;
+    resultContent.textContent = `Ошибка идентификации: ${e}`;
   }
 }
 
@@ -260,10 +349,18 @@ async function identifyBatch(files) {
       method: "POST",
       body: formData,
     });
+    const contentType = res.headers.get("content-type") || "";
+    if (!contentType.includes("application/json")) {
+      const text = await res.text();
+      throw new Error(`Сервер вернул не-JSON ответ: ${text.slice(0, 200)}`);
+    }
     const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.detail || JSON.stringify(data));
+    }
     (data.results || []).forEach((r) => {
-      const row = Array.from(fileResults.children).find((el) =>
-        el.dataset.filename === r.file
+      const row = Array.from(fileResults.children).find(
+        (el) => el.dataset.filename === r.file
       );
       if (row) updateFileBadge(row, r);
     });

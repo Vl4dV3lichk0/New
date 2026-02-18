@@ -1,7 +1,8 @@
 import base64
 import io
 from typing import List
-
+import os
+import datetime
 import librosa
 import matplotlib.pyplot as plt
 import numpy as np
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from core.identifier import SpeakerIdentifier
+from core.database import SpeakerDatabase
 
 
 app = FastAPI(title="VoicePrint ID API", version="0.1.0")
@@ -89,6 +91,39 @@ def _build_visualizations(audio: np.ndarray, sr: int = 16000) -> dict:
 _identifier = SpeakerIdentifier(db_path="voiceprint.db")
 
 
+def _ensure_media_dir() -> str:
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    project_root = os.path.dirname(base_dir)
+    media_root = os.path.join(project_root, "media")
+    samples_root = os.path.join(media_root, "samples")
+    os.makedirs(samples_root, exist_ok=True)
+    return media_root
+
+
+def _save_sample_audio(
+    audio: np.ndarray,
+    sr: int,
+    speaker_id: str,
+    original_name: str | None = None,
+) -> str:
+    """Save audio to WAV under media/samples and return relative path."""
+    media_root = _ensure_media_dir()
+    samples_root = os.path.join(media_root, "samples", speaker_id)
+    os.makedirs(samples_root, exist_ok=True)
+
+    safe_name = "audio"
+    if original_name:
+        safe_name = os.path.splitext(os.path.basename(original_name))[0] or "audio"
+    ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    filename = f"{ts}-{safe_name}.wav"
+    full_path = os.path.join(samples_root, filename)
+
+    sf.write(full_path, audio, sr)
+
+    rel_path = os.path.relpath(full_path, media_root)
+    return rel_path
+
+
 @app.post("/api/identify/file")
 async def identify_file(file: UploadFile = File(...)):
     if not file.filename:
@@ -100,6 +135,18 @@ async def identify_file(file: UploadFile = File(...)):
         raise HTTPException(status_code=400, detail=f"Cannot read audio: {exc}") from exc
 
     result = _identifier.identify(audio)
+
+    # persist sample for known/new speakers
+    if result.status in {"known", "new"} and result.id:
+        duration = len(audio) / 16000.0
+        rel_path = _save_sample_audio(audio, 16000, result.id, file.filename)
+        _identifier.db.add_sample(
+            speaker_id=result.id,
+            path=rel_path,
+            duration=duration,
+            source="upload",
+        )
+
     vis = _build_visualizations(audio)
     payload = {**result.__dict__, **vis}
     return JSONResponse(content=payload)
@@ -139,8 +186,8 @@ async def delete_profile(profile_id: str):
 
 
 @app.post("/api/profiles/merge")
-async def merge_profiles(source_id: str, target_id: str):
-    ok = _identifier.db.merge_profiles(source_id, target_id)
+async def merge_profiles(source_id: str, target_id: str, new_name: str | None = None):
+    ok = _identifier.db.merge_profiles(source_id, target_id, new_name=new_name)
     if not ok:
         raise HTTPException(status_code=400, detail="Cannot merge profiles")
     _identifier.profiles = _identifier.db.get_all_profiles()
@@ -155,6 +202,15 @@ async def identify_batch(files: List[UploadFile] = File(...)):
         try:
             audio = _load_audio_bytes_to_mono_16k(raw)
             res = _identifier.identify(audio)
+            if res.status in {"known", "new"} and res.id:
+                duration = len(audio) / 16000.0
+                rel_path = _save_sample_audio(audio, 16000, res.id, f.filename)
+                _identifier.db.add_sample(
+                    speaker_id=res.id,
+                    path=rel_path,
+                    duration=duration,
+                    source="upload",
+                )
             vis = _build_visualizations(audio)
             results.append({"file": f.filename, **res.__dict__, **vis})
         except Exception as exc:  # noqa: BLE001
@@ -173,11 +229,19 @@ async def health():
     return {"status": "ok"}
 
 
-# Serve static web UI from /web (optional, for convenience)
+# Serve static web UI from /web and audio samples from /media
+media_root = _ensure_media_dir()
+
 app.mount(
     "/web",
     StaticFiles(directory="web", html=True),
     name="web",
+)
+
+app.mount(
+    "/media",
+    StaticFiles(directory=media_root),
+    name="media",
 )
 
 
@@ -185,6 +249,31 @@ app.mount(
 async def root():
     """Redirect bare / to web UI."""
     return RedirectResponse(url="/web/")
+
+
+@app.get("/api/profiles/{profile_id}/details")
+async def profile_details(profile_id: str):
+    profile = _identifier.db.get_profile(profile_id)
+    if not profile:
+        raise HTTPException(status_code=404, detail="Profile not found")
+    return profile
+
+
+@app.get("/api/profiles/{profile_id}/samples")
+async def profile_samples(profile_id: str):
+    samples = _identifier.db.get_samples_for_speaker(profile_id)
+    return {
+        "samples": [
+            {
+                "id": s["id"],
+                "created_at": s["created_at"],
+                "duration": s["duration"],
+                "source": s["source"],
+                "url": f"/media/{s['path']}",
+            }
+            for s in samples
+        ]
+    }
 
 
 

@@ -198,6 +198,41 @@ body {
   margin-top: 14px;
 }
 
+.tabs {
+  display: inline-flex;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  margin-top: 14px;
+  margin-bottom: 6px;
+}
+
+.tab-button {
+  border: none;
+  background: transparent;
+  color: var(--text-soft);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast),
+    transform var(--transition-fast);
+}
+
+.tab-button.active {
+  background: #ffffff10;
+  color: var(--text-main);
+  transform: translateY(-1px);
+}
+
+.tab-pane {
+  display: none;
+}
+
+.tab-pane.active {
+  display: block;
+}
+
 .card {
   padding: 14px 14px 16px;
   border-radius: var(--radius-md);
@@ -538,6 +573,39 @@ body {
       transparent 55%
     ),
     var(--bg-soft);
+}
+
+.samples-list {
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
+  font-size: 13px;
+}
+
+.sample-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: var(--bg-soft);
+  margin-bottom: 4px;
+}
+
+.sample-main {
+  display: flex;
+  flex-direction: column;
+}
+
+.sample-meta {
+  font-size: 11px;
+  color: var(--text-soft);
+}
+
+.sample-link {
+  font-size: 12px;
+  text-decoration: none;
+  color: var(--accent-strong);
 }
 
 .app-footer {

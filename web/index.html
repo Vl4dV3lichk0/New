@@ -27,75 +27,107 @@
       <main class="app-main">
         <section class="panel panel-main glass">
           <div class="panel-header">
-            <h2>Онлайн идентификация</h2>
-            <p>Запишите голос через микрофон или загрузите аудиофайл.</p>
+            <h2>VoicePrint</h2>
+            <p>Онлайн идентификация и навигация по профилям.</p>
           </div>
 
-          <div class="grid-2">
-            <div class="card card-record glass">
-              <div class="card-header">
-                <h3>Микрофон</h3>
-                <span class="badge badge-soft">Real‑time</span>
+          <div class="tabs">
+            <button class="tab-button active" data-tab="identify">
+              Идентификация
+            </button>
+            <button class="tab-button" data-tab="profiles">
+              Профили
+            </button>
+          </div>
+
+          <div id="tab-identify" class="tab-pane active">
+            <div class="grid-2">
+              <div class="card card-record glass">
+                <div class="card-header">
+                  <h3>Микрофон</h3>
+                  <span class="badge badge-soft">Real‑time</span>
+                </div>
+
+                <div class="record-visual">
+                  <canvas id="waveCanvas"></canvas>
+                  <div class="record-pulse" id="recordPulse"></div>
+                </div>
+
+                <div class="record-controls">
+                  <button id="recordButton" class="btn-primary">
+                    <span class="btn-icon">●</span>
+                    <span class="btn-label">Начать запись</span>
+                  </button>
+                  <span id="recordStatus" class="muted">Микрофон выключен</span>
+                </div>
               </div>
 
-              <div class="record-visual">
-                <canvas id="waveCanvas"></canvas>
-                <div class="record-pulse" id="recordPulse"></div>
-              </div>
+              <div class="card card-upload glass">
+                <div class="card-header">
+                  <h3>Файлы</h3>
+                  <span class="badge badge-soft">Single / Batch</span>
+                </div>
 
-              <div class="record-controls">
-                <button id="recordButton" class="btn-primary">
-                  <span class="btn-icon">●</span>
-                  <span class="btn-label">Начать запись</span>
-                </button>
-                <span id="recordStatus" class="muted">Микрофон выключен</span>
+                <div id="dropZone" class="dropzone">
+                  <input
+                    id="fileInput"
+                    type="file"
+                    accept="audio/*"
+                    multiple
+                    hidden
+                  />
+                  <p class="drop-title">Перетащите файлы сюда</p>
+                  <p class="drop-subtitle">или нажмите, чтобы выбрать</p>
+                  <p class="drop-hint">Поддерживаются WAV, MP3, OGG и др.</p>
+                </div>
+
+                <div id="fileResults" class="file-results"></div>
               </div>
             </div>
 
-            <div class="card card-upload glass">
+            <div class="card card-result glass">
               <div class="card-header">
-                <h3>Файлы</h3>
-                <span class="badge badge-soft">Single / Batch</span>
+                <h3>Результат</h3>
               </div>
-
-              <div id="dropZone" class="dropzone">
-                <input
-                  id="fileInput"
-                  type="file"
-                  accept="audio/*"
-                  multiple
-                  hidden
-                />
-                <p class="drop-title">Перетащите файлы сюда</p>
-                <p class="drop-subtitle">или нажмите, чтобы выбрать</p>
-                <p class="drop-hint">Поддерживаются WAV, MP3, OGG и др.</p>
+              <div id="resultContent" class="result-content muted">
+                Ожидание данных…
               </div>
+            </div>
 
-              <div id="fileResults" class="file-results"></div>
+            <div class="grid-2">
+              <div class="card glass">
+                <div class="card-header">
+                  <h3>Вейформ</h3>
+                </div>
+                <canvas id="waveformStatic" class="viz-canvas"></canvas>
+              </div>
+              <div class="card glass">
+                <div class="card-header">
+                  <h3>Спектрограмма</h3>
+                </div>
+                <canvas id="spectrogramStatic" class="viz-canvas"></canvas>
+              </div>
             </div>
           </div>
 
-          <div class="card card-result glass">
-            <div class="card-header">
-              <h3>Результат</h3>
-            </div>
-            <div id="resultContent" class="result-content muted">
-              Ожидание данных…
-            </div>
-          </div>
-
-          <div class="grid-2">
-            <div class="card glass">
-              <div class="card-header">
-                <h3>Вейформ</h3>
+          <div id="tab-profiles" class="tab-pane">
+            <div class="grid-2">
+              <div class="card glass">
+                <div class="card-header">
+                  <h3>Профиль</h3>
+                </div>
+                <div id="profileMeta" class="muted">
+                  Выберите профиль справа, чтобы посмотреть детали.
+                </div>
               </div>
-              <canvas id="waveformStatic" class="viz-canvas"></canvas>
-            </div>
-            <div class="card glass">
-              <div class="card-header">
-                <h3>Спектрограмма</h3>
+              <div class="card glass">
+                <div class="card-header">
+                  <h3>Аудиозаписи</h3>
+                </div>
+                <div id="profileSamples" class="samples-list muted">
+                  Нет данных.
+                </div>
               </div>
-              <canvas id="spectrogramStatic" class="viz-canvas"></canvas>
             </div>
           </div>
         </section>

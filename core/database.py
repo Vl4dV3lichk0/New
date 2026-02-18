@@ -33,6 +33,18 @@ class SpeakerDatabase:
             )
         """
         )
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS samples (
+                id TEXT PRIMARY KEY,
+                speaker_id TEXT,
+                path TEXT,
+                created_at TEXT,
+                duration REAL,
+                source TEXT
+            )
+        """
+        )
         self.conn.commit()
 
     def get_all_profiles(self) -> List[Dict[str, Any]]:
@@ -79,7 +91,12 @@ class SpeakerDatabase:
         self.conn.commit()
         return True
 
-    def merge_profiles(self, source_uid: str, target_uid: str) -> bool:
+    def merge_profiles(
+        self,
+        source_uid: str,
+        target_uid: str,
+        new_name: str | None = None,
+    ) -> bool:
         cursor = self.conn.cursor()
 
         cursor.execute(
@@ -107,9 +124,24 @@ class SpeakerDatabase:
         merged_emb = (source_emb * source_count + target_emb * target_count) / total_count
 
         now = datetime.datetime.now().isoformat()
+        final_name = new_name if new_name is not None else None
+        if final_name is None:
+            # keep existing target name
+            cursor.execute(
+                "SELECT name FROM speakers WHERE id = ?",
+                (target_uid,),
+            )
+            name_row = cursor.fetchone()
+            final_name = name_row[0] if name_row else None
+
         cursor.execute(
-            "UPDATE speakers SET embedding = ?, sample_count = ?, last_seen = ? WHERE id = ?",
-            (merged_emb.tobytes(), total_count, now, target_uid),
+            "UPDATE speakers SET embedding = ?, sample_count = ?, last_seen = ?, name = COALESCE(?, name) WHERE id = ?",
+            (merged_emb.tobytes(), total_count, now, final_name, target_uid),
+        )
+        # move samples from source to target
+        cursor.execute(
+            "UPDATE samples SET speaker_id = ? WHERE speaker_id = ?",
+            (target_uid, source_uid),
         )
         cursor.execute("DELETE FROM speakers WHERE id = ?", (source_uid,))
         self.conn.commit()
@@ -118,6 +150,61 @@ class SpeakerDatabase:
     def delete_profile(self, uid: str) -> bool:
         cursor = self.conn.cursor()
         cursor.execute("DELETE FROM speakers WHERE id = ?", (uid,))
+        cursor.execute("DELETE FROM samples WHERE speaker_id = ?", (uid,))
         self.conn.commit()
         return True
+
+    def get_profile(self, uid: str) -> Dict[str, Any] | None:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT id, name, created_at, last_seen, sample_count FROM speakers WHERE id = ?",
+            (uid,),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return None
+        return {
+            "id": row[0],
+            "name": row[1],
+            "created_at": row[2],
+            "last_seen": row[3],
+            "sample_count": row[4],
+        }
+
+    def add_sample(
+        self,
+        speaker_id: str,
+        path: str,
+        duration: float,
+        source: str,
+    ) -> str:
+        uid = str(uuid.uuid4())
+        now = datetime.datetime.now().isoformat()
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "INSERT INTO samples VALUES (?, ?, ?, ?, ?, ?)",
+            (uid, speaker_id, path, now, float(duration), source),
+        )
+        self.conn.commit()
+        return uid
+
+    def get_samples_for_speaker(self, speaker_id: str) -> List[Dict[str, Any]]:
+        cursor = self.conn.cursor()
+        cursor.execute(
+            "SELECT id, path, created_at, duration, source FROM samples WHERE speaker_id = ? ORDER BY created_at DESC",
+            (speaker_id,),
+        )
+        rows = cursor.fetchall()
+        samples: List[Dict[str, Any]] = []
+        for row in rows:
+            samples.append(
+                {
+                    "id": row[0],
+                    "path": row[1],
+                    "created_at": row[2],
+                    "duration": row[3],
+                    "source": row[4],
+                }
+            )
+        return samples
 

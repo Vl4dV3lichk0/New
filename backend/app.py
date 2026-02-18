@@ -74,6 +74,8 @@ async def rename_profile(profile_id: str, new_name: str):
     ok = _identifier.db.rename_profile(profile_id, new_name)
     if not ok:
         raise HTTPException(status_code=404, detail="Profile not found")
+    # keep in-memory cache in sync
+    _identifier.profiles = _identifier.db.get_all_profiles()
     return {"status": "ok"}
 
 
@@ -82,6 +84,7 @@ async def delete_profile(profile_id: str):
     ok = _identifier.db.delete_profile(profile_id)
     if not ok:
         raise HTTPException(status_code=404, detail="Profile not found")
+    _identifier.profiles = _identifier.db.get_all_profiles()
     return {"status": "ok"}
 
 
@@ -90,6 +93,7 @@ async def merge_profiles(source_id: str, target_id: str):
     ok = _identifier.db.merge_profiles(source_id, target_id)
     if not ok:
         raise HTTPException(status_code=400, detail="Cannot merge profiles")
+    _identifier.profiles = _identifier.db.get_all_profiles()
     return {"status": "ok"}
 
 

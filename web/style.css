@@ -17,17 +17,17 @@
 }
 
 [data-theme="light"] {
-  --bg: #f6f7fb;
+  --bg: #f5f6fa;
   --bg-elevated: rgba(255, 255, 255, 0.96);
-  --bg-soft: rgba(244, 245, 252, 0.9);
-  --accent: #0078ff;
-  --accent-soft: rgba(0, 120, 255, 0.12);
-  --accent-strong: #0063d6;
+  --bg-soft: rgba(246, 247, 252, 0.92);
+  --accent: #0f72ff;
+  --accent-soft: rgba(15, 114, 255, 0.12);
+  --accent-strong: #0a5ed8;
   --danger: #ff4f4f;
   --success: #1ea96c;
   --text-main: #111827;
   --text-soft: #6b7280;
-  --border-subtle: rgba(15, 23, 42, 0.06);
+  --border-subtle: rgba(148, 163, 184, 0.22);
   --shadow-soft: 0 16px 40px rgba(15, 23, 42, 0.12);
 }
 
@@ -51,6 +51,10 @@ body {
   background: radial-gradient(circle at top left, #283352, #05060a 52%);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
+}
+
+[data-theme="light"] body {
+  background: radial-gradient(circle at top left, #ffffff, #e5ebf7 52%);
 }
 
 .app-root {
@@ -235,7 +239,7 @@ body {
   height: 160px;
   border-radius: 18px;
   overflow: hidden;
-  background: linear-gradient(145deg, #050711, #111827);
+  background: linear-gradient(145deg, rgba(5, 7, 17, 0.96), rgba(17, 24, 39, 0.96));
   border: 1px solid var(--border-subtle);
 }
 
@@ -506,8 +510,20 @@ body {
 
 .profiles-actions {
   margin-top: 10px;
-  display: flex;
-  justify-content: flex-end;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.profile-row.selected {
+  outline: 1px solid var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent-soft);
+  background: linear-gradient(
+      120deg,
+      rgba(15, 116, 255, 0.12),
+      transparent 55%
+    ),
+    var(--bg-soft);
 }
 
 .app-footer {

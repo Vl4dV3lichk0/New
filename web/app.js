@@ -12,6 +12,9 @@ const resultContent = document.getElementById("resultContent");
 const backendStatus = document.getElementById("backendStatus");
 const profilesList = document.getElementById("profilesList");
 const refreshProfilesBtn = document.getElementById("refreshProfiles");
+const renameProfileBtn = document.getElementById("renameProfile");
+const deleteProfileBtn = document.getElementById("deleteProfile");
+const mergeProfilesBtn = document.getElementById("mergeProfiles");
 const waveformStatic = document.getElementById("waveformStatic");
 const spectrogramStatic = document.getElementById("spectrogramStatic");
 
@@ -20,6 +23,7 @@ let audioChunks = [];
 let audioContext = null;
 let analyser = null;
 let animationId = null;
+let selectedProfileIds = [];
 
 function setTheme(theme) {
   document.documentElement.setAttribute("data-theme", theme);
@@ -70,9 +74,11 @@ function renderProfiles(profiles) {
     return;
   }
   profilesList.innerHTML = "";
+  selectedProfileIds = [];
   profiles.forEach((p) => {
     const row = document.createElement("div");
     row.className = "profile-row";
+    row.dataset.id = p.id;
     row.innerHTML = `
       <div class="profile-name">${p.name}</div>
       <div class="profile-meta">
@@ -80,12 +86,95 @@ function renderProfiles(profiles) {
         <span>id: ${String(p.id).slice(0, 8)}…</span>
       </div>
     `;
+    row.addEventListener("click", () => toggleProfileSelection(p.id, row));
     profilesList.appendChild(row);
   });
 }
 
 refreshProfilesBtn.addEventListener("click", fetchProfiles);
 fetchProfiles();
+
+function toggleProfileSelection(id, rowEl) {
+  if (selectedProfileIds.includes(id)) {
+    selectedProfileIds = selectedProfileIds.filter((x) => x !== id);
+    rowEl.classList.remove("selected");
+  } else {
+    selectedProfileIds.push(id);
+    rowEl.classList.add("selected");
+  }
+}
+
+renameProfileBtn.addEventListener("click", async () => {
+  if (selectedProfileIds.length !== 1) {
+    alert("Выберите один профиль для переименования.");
+    return;
+  }
+  const id = selectedProfileIds[0];
+  const currentRow = [...profilesList.children].find(
+    (el) => el.dataset.id === id
+  );
+  const currentName =
+    currentRow?.querySelector(".profile-name")?.textContent || "";
+  const newName = prompt("Новое имя профиля:", currentName);
+  if (!newName || !newName.trim()) return;
+
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/profiles/${encodeURIComponent(
+        id
+      )}?new_name=${encodeURIComponent(newName.trim())}`,
+      { method: "PUT" }
+    );
+    if (!res.ok) throw new Error(await res.text());
+    await fetchProfiles();
+  } catch (e) {
+    alert(`Ошибка переименования: ${e}`);
+  }
+});
+
+deleteProfileBtn.addEventListener("click", async () => {
+  if (selectedProfileIds.length !== 1) {
+    alert("Выберите один профиль для удаления.");
+    return;
+  }
+  const id = selectedProfileIds[0];
+  const confirmDelete = confirm("Удалить выбранный профиль? Это необратимо.");
+  if (!confirmDelete) return;
+
+  try {
+    const res = await fetch(
+      `${API_BASE}/api/profiles/${encodeURIComponent(id)}`,
+      { method: "DELETE" }
+    );
+    if (!res.ok) throw new Error(await res.text());
+    await fetchProfiles();
+  } catch (e) {
+    alert(`Ошибка удаления: ${e}`);
+  }
+});
+
+mergeProfilesBtn.addEventListener("click", async () => {
+  if (selectedProfileIds.length !== 2) {
+    alert("Выберите ровно два профиля для объединения.");
+    return;
+  }
+  const [sourceId, targetId] = selectedProfileIds;
+  const confirmMerge = confirm(
+    "Объединить первый выбранный профиль во второй? Первый будет удалён."
+  );
+  if (!confirmMerge) return;
+
+  try {
+    const url = `${API_BASE}/api/profiles/merge?source_id=${encodeURIComponent(
+      sourceId
+    )}&target_id=${encodeURIComponent(targetId)}`;
+    const res = await fetch(url, { method: "POST" });
+    if (!res.ok) throw new Error(await res.text());
+    await fetchProfiles();
+  } catch (e) {
+    alert(`Ошибка объединения: ${e}`);
+  }
+});
 
 dropZone.addEventListener("click", () => fileInput.click());
 dropZone.addEventListener("dragover", (e) => {

@@ -243,9 +243,10 @@ async function loadProfileDetails(id) {
                 ? s.duration.toFixed(2)
                 : s.duration} c · источник: ${s.source}
             </span>
+            <audio class="sample-audio" controls src="${s.url}"></audio>
           </div>
-          <a class="sample-link" href="${s.url}" target="_blank" rel="noopener noreferrer">
-            Открыть
+          <a class="sample-link" href="${s.url}" download>
+            Скачать
           </a>
         `;
         samplesEl.appendChild(row);

@@ -274,6 +274,3 @@ async def profile_samples(profile_id: str):
             for s in samples
         ]
     }
-
-
-
